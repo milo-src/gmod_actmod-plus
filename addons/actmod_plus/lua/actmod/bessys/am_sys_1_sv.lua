@@ -506,6 +506,8 @@ local function T_ClToSv_Tab(ply,Tab)
 				end
 				local ttab = string.format("%s|%s|%s|%s|%s|%s",aggg[1],aggg[2],aggg[3],aggg[4],aggg[5],aggg[6],aggg[7])
 				ply:SetNW2String( "A_ActMod.GetMSS_Tab", ttab )
+				-- The client has installed its receivers before publishing sequences.
+				A_AM.ActMod:SendBlacklist(ply)
 			end
 		elseif GTab == "CToS_Loop" then
 			ply:SetNWInt("A_ActMod_cl_Loop",tonumber(Tab[2]))
@@ -529,14 +531,12 @@ local function T_ClToSv_Tab(ply,Tab)
 		elseif GTab == "ASTC" and isstring(Tab[2]) and Tab[2] ~= "" then
 			AClToSv(ply,Tab[2])
 		elseif GTab == "G|.BListD" then
-			net.Start( "A_AM.ActMod.SvToCl_Tab",true ) net.WriteTable( {">GSBListD",A_AM.ActMod.Blacklist} ) net.Send(ply)
+			A_AM.ActMod:SendBlacklist(ply)
 		elseif GTab == "SCVCom" and (ply:IsListenServerHost() or ply:IsSuperAdmin()) and isstring(Tab[2]) and Tab[2] ~= "" and Tab[3] then
 			if Tab[2] == "+|.BListD" then
 				A_AM.ActMod:AddBlacklistedDance(Tab[3], Tab[4] ,ply)
-				net.Start( "A_AM.ActMod.SvToCl_Tab",true ) net.WriteTable( {">GSBListD",A_AM.ActMod.Blacklist} ) net.Send(ply)
 			elseif Tab[2] == "-|.BListD" then
 				A_AM.ActMod:RemoveBlacklistedDance(Tab[3])
-				net.Start( "A_AM.ActMod.SvToCl_Tab",true ) net.WriteTable( {"-SBListD",Tab[3]} ) net.Send(ply)
 			elseif Tab[2] == "S|.BListD" then
 				A_AM.ActMod:SaveBlacklisted()
 				net.Start( "A_AM.ActMod.SvToCl_Tab",true ) net.WriteTable( {"SLSBListD","S"} ) net.Send(ply)
@@ -929,42 +929,38 @@ function A_AM.ActMod:Remove_TabPlysNoClp(pl,aLl)
 		end
 	end
 end
-function A_AM.ActMod:ASrv_TabPlysNoClp(aLl)
-	if A_AM.ActMod.a_TabPlysNoClp == nil or not istable(A_AM.ActMod.a_TabPlysNoClp) then A_AM.ActMod.a_TabPlysNoClp = {} end
-	local TbS = A_AM.ActMod.a_TabPlysNoClp
-	if not TbS.TTrRemvPly then TbS.TTrRemvPly = {} end
-	if TbS and istable(TbS) and not table.IsEmpty(TbS) and ( aLl or TbS.TTrRemvPly and istable(TbS.TTrRemvPly) ) then
-		for k, TP in pairs(TbS) do
-			if k ~= "" then
-				local TtXt = string.Explode("_#._", k, true)
-				if TtXt and istable(TtXt) and TtXt[2] then
-					if TP.Ply and ( TP.STimer and ( TP["+STimer"] and TP.STimer + TP["+STimer"] or TP.STimer ) < CurTime()-1 or not TP.STimer ) then
-						if IsValid(TP.Ply) and TP.Ply:SteamID64() == TtXt[1] and TP.Ply:Nick() == TtXt[2] then
-							local PlT = TP.Ply
-							local tr1 = NULL
-							if not aLl then
-								tr1 = util.TraceHull({
-									start = PlT:GetPos(), endpos = PlT:GetPos() + Vector( 0, 0, 0 )
-									,filter = function(ent) if ent:IsPlayer() and ent ~= PlT and ent:Alive() and A_AM.ActMod:ATabData( TbS.TTrRemvPly, ent ) == true then return true end end
-									,mins = PlT:OBBMins(), maxs = PlT:OBBMaxs()
-								}).Entity
-							end
-							if aLl or (not tr1 or tr1 == NULL or not PlT:Alive()) and A_AM.ActMod:ATabData( TbS.TTrRemvPly, PlT ) == true then
-								if isnumber(TP.CGroup) then PlT:SetCollisionGroup( TP.CGroup ) else PlT:SetCollisionGroup( COLLISION_GROUP_PLAYER ) end
-								if isbool(TP.Avoid) then PlT:SetAvoidPlayers( TP.Avoid ) end
-								if isbool(TP.GetCustom) then PlT:SetCustomCollisionCheck( TP.GetCustom ) else PlT:SetCustomCollisionCheck( false ) end
-								if istable(TbS.TTrRemvPly) then table.RemoveByValue(TbS.TTrRemvPly,PlT) end
-								TbS[k] = nil
-							end
-						elseif not IsValid(TP.Ply) then
-							if TbS.TTrRemvPly then table.RemoveByValue(TbS.TTrRemvPly,PlT) end
-							TbS[k] = nil
-						end
+-- Use entity keys so a nickname change cannot strand a collision override.
+local function restoreCollision(ply, entry)
+	ply:SetCollisionGroup(isnumber(entry.CGroup) and entry.CGroup or COLLISION_GROUP_PLAYER)
+	if isbool(entry.Avoid) then ply:SetAvoidPlayers(entry.Avoid) end
+	ply:SetCustomCollisionCheck(entry.GetCustom == true)
+end
+
+function A_AM.ActMod:ASrv_TabPlysNoClp(all)
+	local pending = self.a_TabPlysNoClp
+	if not pending or not next(pending) then return end
+	local now = CurTime()
+	for key, entry in pairs(pending) do
+		local ply = entry.Ply
+		if not IsValid(ply) then
+			pending[key] = nil
+		elseif not entry.STimer or entry.STimer + (entry['+STimer'] or 0) < now - 1 then
+			local blocked = false
+			if not all and ply:Alive() then
+				local pos = ply:GetPos()
+				local hit = util.TraceHull({
+					start = pos, endpos = pos, mins = ply:OBBMins(), maxs = ply:OBBMaxs(),
+					filter = function(ent)
+						return ent ~= ply and pending[ent] ~= nil and ent:IsPlayer() and ent:Alive()
 					end
-				end
+				})
+				blocked = hit.Entity and hit.Entity ~= NULL
+			end
+			if not blocked then
+				restoreCollision(ply, entry)
+				pending[key] = nil
 			end
 		end
-		if table.Count(TbS) == 1 and TbS.TTrRemvPly and #TbS.TTrRemvPly > 0 then TbS.TTrRemvPly = {} end
 	end
 end
 
@@ -1123,7 +1119,7 @@ function A_AM.ActMod:LoadBlacklisted()
 		local BannedDances = util.JSONToTable(data) or {}
 		if istable(BannedDances) then
 			A_AM.ActMod.Blacklist = BannedDances
-			net.Start( "A_AM.ActMod.SvToCl_Tab",true ) net.WriteTable( {">GSBListD",A_AM.ActMod.Blacklist} ) net.Broadcast()
+			A_AM.ActMod:SendBlacklist()
 		end
 	end
 end

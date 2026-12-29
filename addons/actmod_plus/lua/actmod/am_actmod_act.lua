@@ -1034,8 +1034,17 @@ A_AM.ActMod.aTabDa_RunCyc["AASond"] = AASond
 
 function A_AM.ActMod:AA_GetFramCyc( pl,aCt,cyc )
 	cyc = cyc or pl:GetCycle()
-	local SeqD = pl:SequenceDuration(pl:LookupSequence(aCt))
-	return {math.floor(( cyc*(SeqD*30) )+0.001),math.floor( cyc*(SeqD*30) ),math.Round( cyc*(SeqD*30) ),math.Round( cyc*(SeqD*30) + 0.5 )}
+	local state = pl.ActModClock
+	local duration
+	if state and state.name == aCt and state.model == pl:GetModel() then
+		-- Effects use the local clip length, even when the network clock differs.
+		duration = state.effectDuration or pl:SequenceDuration(state.seq)
+		if duration > 0 then state.effectDuration = duration end
+	else
+		duration = pl:SequenceDuration(pl:LookupSequence(aCt))
+	end
+	local frame = cyc * (duration * 30)
+	return {math.floor(frame + 0.001), math.floor(frame), math.Round(frame), math.Round(frame + 0.5)}
 end
 
 local function aSGetInfoPl(ent,p1,trmdl)
@@ -1923,9 +1932,18 @@ function A_AM.ActMod:aGetLookTPly(ply, tps)
 
         for _, target in player.Iterator() do
 			if target == ply or not target:A_ActMod_IsActing() or not target:A_ActModASync() or target:GetPos():DistToSqr(origin) > rangeSqr then continue end
-			local hitboxSet = target:GetHitboxSet()
+			local hitboxSet, model = target:GetHitboxSet(), target:GetModel()
+			local bones = target.ActModSyncBones
+			if not bones or bones.model ~= model or bones.set ~= hitboxSet then
+				bones = {model = model, set = hitboxSet}
+				target.ActModSyncBones = bones
+			end
 			for _, hitbox in ipairs(syncHitboxes) do
-				local bone = target:GetHitBoxBone(hitbox, hitboxSet)
+				local bone = bones[hitbox]
+				if not bone then
+					bone = target:GetHitBoxBone(hitbox, hitboxSet)
+					bones[hitbox] = bone
+				end
 				if bone then
 					local bonePos = target:GetBonePosition(bone)
 					local dist = util.DistanceToLine(start, endpos, bonePos)

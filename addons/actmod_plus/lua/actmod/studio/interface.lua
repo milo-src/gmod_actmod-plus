@@ -84,10 +84,18 @@ local function library(page)
     preview:SetFOV(45)
     preview.LayoutEntity = function(_,ent)
         if not selected or not IsValid(ent) then return end
-        local seq = ent:LookupSequence(selected.seq)
-        if seq < 0 then return end
-        if ent:GetSequence() ~= seq then ent:ResetSequence(seq) end
-        ent:SetCycle((RealTime()/math.max(0.01,ent:SequenceDuration(seq)))%1)
+        local model = ent:GetModel()
+        local clip = ent.ActModPreview
+        if not clip or clip.model ~= model or clip.name ~= selected.seq then
+            local seq = ent:LookupSequence(selected.seq)
+            if seq < 0 then return end
+            clip = {seq=seq, model=model, name=selected.seq}
+            ent.ActModPreview = clip
+        end
+        if ent:GetSequence() ~= clip.seq then ent:ResetSequence(clip.seq) end
+        local duration = clip.duration or ent:SequenceDuration(clip.seq)
+        if duration > 0 then clip.duration = duration end
+        ent:SetCycle((RealTime()/math.max(0.01,duration))%1)
     end
     local title = add('DPanel',side,36)
     title.Paint = function() end
@@ -129,26 +137,31 @@ local function library(page)
     info:SetContentAlignment(5)
     info:SetTextColor(color_black)
     local category,offset = 'all',0
+    local matches, lastQuery
     local function fill(keep)
-        if not keep then offset=0 end
-        local count = 0
         if not IsValid(list) then return end
-        list:Clear()
         local query = S.Lower(string.Trim(q:GetValue()))
-        local function append(row)
-            if not row or not S.Matches(row,query) then return end
-            count = count+1
-            if count <= offset or count > offset+48 then return end
+        if not keep or lastQuery ~= query then
+            matches, lastQuery, offset = {}, query, 0
+            local function append(row)
+                if row and S.Matches(row,query) then matches[#matches+1] = row end
+            end
+            if category == 'recent' then
+                for _,id in ipairs(o.recent) do append(byID[id]) end
+            else
+                for _,row in ipairs(catalog) do
+                    if category == 'all' or category == 'favorites' and o.folders[folder][row.id]
+                        or category == 'pack_'..row.pack then append(row) end
+                end
+            end
+        end
+        list:Clear()
+        local count = #matches
+        for i = offset + 1, math.min(count,offset+48) do
+            local row = matches[i]
             local line = list:AddLine(row.name,row.pack,row.ok and 'Да' or 'Нет')
             line.item = row
             line:SetTooltip(row.id)
-        end
-        if category == 'recent' then
-            for _,id in ipairs(o.recent) do append(byID[id]) end
-        else
-            for _,row in ipairs(catalog) do
-                if category == 'all' or category == 'favorites' and o.folders[folder][row.id] or category == 'pack_'..row.pack then append(row) end
-            end
         end
         info:SetText(string.format('%d из %d',math.min(count,offset+48),count))
         back:SetEnabled(offset>0)

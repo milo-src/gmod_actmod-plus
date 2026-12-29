@@ -152,16 +152,18 @@ function meta:A_ActMod_CamInLerp() return self:GetNWInt( "A_AM.ActMod.CamInLerp"
 function meta:A_ActMod_OnButtons() return self:GetNWBool( "A_AM.ActMod.OnButtons", false ) end
 function meta:A_ActMod_GetMoveDir() return self:GetNWInt( "A_ActMod.MoveDir", 0 ) end
 function meta:A_ActMod_GetWeapAct()
-	if GetConVarNumber("actmod_sv_a_weapact") == 0 then return true end
-	if GetConVarNumber("actmod_sv_a_weapact") > 1 and A_AM.ActMod:IsVR(self) then return true end
-	if GetConVarNumber("actmod_sv_a_vehicles") == 1 and self:InVehicle() then return true end
-	if GetConVarNumber("actmod_sv_a_weapact") > 0 and (self:GetActiveWeapon() and self:GetActiveWeapon():IsValid() and self:GetActiveWeapon():GetClass() == "aact_weapact") then return true end
-	return false
+	local mode = GetConVarNumber('actmod_sv_a_weapact')
+	if mode == 0 or mode > 1 and A_AM.ActMod:IsVR(self) then return true end
+	if GetConVarNumber('actmod_sv_a_vehicles') == 1 and self:InVehicle() then return true end
+	local weapon = mode > 0 and self:GetActiveWeapon()
+	return IsValid(weapon) and weapon:GetClass() == 'aact_weapact'
 end
 
-
 function meta:A_ActMod_GetActDir()
-	local ReNamAct = self:GetNWString("A_ActMod.Dir", "")
+	local ReNamAct = self:GetNWString('A_ActMod.Dir', '')
+	if not ReNamAct:find('.', 1, true) then
+		return self:A_ActMod_GetWeapAct() and ReNamAct or ''
+	end
 	if string.find(ReNamAct, ".png") then ReNamAct = string.Replace(ReNamAct,".png","") self:SetNWString("A_ActMod.Dir", ReNamAct) end
 	if string.find(ReNamAct, "._c1_.") then ReNamAct = string.Replace(ReNamAct,"._c1_.","") self:SetNWString("A_ActMod.Dir", ReNamAct) self:SetNWBool( "A_AM.ActMod.AddC1", true ) end
 	if string.find(ReNamAct, "._c2_.") then ReNamAct = string.Replace(ReNamAct,"._c2_.","") self:SetNWString("A_ActMod.Dir", ReNamAct) self:SetNWBool( "A_AM.ActMod.AddC2", true ) end
@@ -208,6 +210,13 @@ function A_AM.ActMod:A_ActMod_GetActString( st )
 	return {txt = st ,tBl = tBl ,itsG = itsG}
 end
 
+function A_AM.ActMod:SendBlacklist(recipient)
+	if not SERVER then return end
+	net.Start('A_AM.ActMod.SvToCl_Tab')
+	net.WriteTable({'>GSBListD', self.Blacklist})
+	if recipient then net.Send(recipient) else net.Broadcast() end
+end
+
 function A_AM.ActMod:AddBlacklistedDance(danceID, note ,ply)
     if not danceID or danceID == "" then return false end
 	local aply = IsValid(ply) and ply:IsPlayer()
@@ -217,14 +226,14 @@ function A_AM.ActMod:AddBlacklistedDance(danceID, note ,ply)
         i = aply and ply:SteamID64() or nil,
         t = os.time()
     }
-	net.Start( "A_AM.ActMod.SvToCl_Tab",true ) net.WriteTable( {">GSBListD",A_AM.ActMod.Blacklist} ) net.Broadcast()
+	self:SendBlacklist()
     return true
 end
 
 function A_AM.ActMod:RemoveBlacklistedDance(danceID)
     if not self.Blacklist[danceID] then return false end
     self.Blacklist[danceID] = nil
-	net.Start( "A_AM.ActMod.SvToCl_Tab",true ) net.WriteTable( {">GSBListD",A_AM.ActMod.Blacklist} ) net.Broadcast()
+	self:SendBlacklist()
     return true
 end
 

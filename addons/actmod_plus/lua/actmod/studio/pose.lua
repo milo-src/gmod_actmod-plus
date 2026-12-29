@@ -162,18 +162,30 @@ local function face(bot,p,pose)
 end
 
 function S.Partner(bot,leader,pose)
-    local solo = bot:GetNWString('AMPDance','')
+    local solo = bot.AMPSolo or ''
     local lag = bot:GetNWFloat('AMPDelay',0)
     if solo ~= '' then
-        local seq = bot:LookupSequence(S.Sequence(solo))
-        if seq < 0 then return end
-        local start = bot:GetNWFloat('AMPStart',0)
-        if bot:GetSequence() ~= seq then bot:SetSequence(seq) end
-        local duration = math.max(bot:SequenceDuration(seq),0.01)
-        local rate = S.Number((mod.GTabActO[solo] or {}).Rate,0.1,3,1)
-        bot:SetCycle((math.max(0,CurTime()-start-lag)*rate/duration)%1)
+        local name = S.Sequence(solo)
+        local clip = bot.AMPSoloClip
+        if not clip or clip.name ~= name or clip.dance ~= solo then
+            local seq = bot:LookupSequence(name)
+            if seq < 0 then return end
+            clip = {seq=seq, name=name, dance=solo, hasProps=false}
+        end
+        if bot:GetSequence() ~= clip.seq then bot:SetSequence(clip.seq) end
+        if not clip.duration then
+            local duration = bot:SequenceDuration(clip.seq)
+            if duration > 0 then
+                clip.duration = duration
+                bot.AMPSoloClip = clip
+            end
+        end
+        clip.start = bot:GetNWFloat('AMPStart',0)
+        local item = mod.GTabActO[solo]
+        local rate = S.Number(item and item.Rate,0.1,3,1)
+        bot:SetCycle((math.max(0,CurTime()-clip.start-lag)*rate/math.max(clip.duration or 0,0.01))%1)
         bot:SetPlaybackRate(0)
-        bot:SyncActModProps(bot,{dance=solo,start=start,hasProps=false})
+        bot:SyncActModProps(bot,clip)
         face(bot,nil)
     elseif pose and pose.active then
         if lag > 0 and pose.clock then

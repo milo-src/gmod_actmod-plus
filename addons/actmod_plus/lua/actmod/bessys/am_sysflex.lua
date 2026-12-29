@@ -143,13 +143,7 @@ local function InitFaceFlexes(ent, danceName, flexDet)
 	local modelPath = ent:GetModel()
 
 	local cached = GetCachedDance(modelPath, danceName)
-	if cached then
-		return {
-			modelType = A_AM.ActMod.FacialSyncs.FlexCache[modelPath].modelType,
-			flexTable = cached.flexTable,
-			cached = true
-		}
-	end
+	if cached then return cached end
 
 	local modelType, flexTable
 
@@ -164,7 +158,7 @@ local function InitFaceFlexes(ent, danceName, flexDet)
 	CacheModelData(modelPath, modelType, FlexType ~= "" and FlexType or modelType)
 	CacheDanceFlexTable(modelPath, danceName, ValidFlexes)
 
-	return {modelType = modelType,flexTable = ValidFlexes,cached = false}
+	return GetCachedDance(modelPath, danceName)
 end
 
 
@@ -398,6 +392,10 @@ function A_AM.ActMod.Flex_LoadFileDat( pa,na,fp,as )
 	return isDone
 end
 
+local function resetWeights(ent)
+	for i = 0, math.max(96, ent:GetFlexNum()) - 1 do ent:SetFlexWeight(i, 0) end
+end
+
 function A_AM.ActMod.FacialSyncs:Start(ply,emoteName)
 	if GetConVarNumber("actmod_sv_syflex") == 0 or not IsValid(ply) then return end
 	if CLIENT and ply == LocalPlayer() then A_AM.ActMod.FacialSyncs.aaHUD_Data = {} A_AM.ActMod.FacialSyncs.aaHUD_Data_fps = {} end
@@ -409,8 +407,7 @@ function A_AM.ActMod.FacialSyncs:Start(ply,emoteName)
 	local gT = A_AM.ActMod.FacialSyncs.TFlexs[emoteName]
 	if not istable(gT) then
 		if A_AM.ActMod.FacialSyncs[ply] then
-			for i = 0, ply:GetFlexNum() - 1 do ply:SetFlexWeight(i, 0) end
-			for i = 0, 95 do ply:SetFlexWeight(i, 0) end
+			resetWeights(ply)
 			A_AM.ActMod.FacialSyncs[ply] = nil
 		end
 		return
@@ -421,9 +418,8 @@ end
 function A_AM.ActMod.FacialSyncs:Stop( ply )
 	if not IsValid(ply) then return end
 	if CLIENT and ply == LocalPlayer() then A_AM.ActMod.FacialSyncs.aaHUD_Data = {} A_AM.ActMod.FacialSyncs.aaHUD_Data_fps = {} end
-	if not A_AM.ActMod.FacialSyncs[ply] then A_AM.ActMod.FacialSyncs[ply] = nil return end
-	for i = 0, ply:GetFlexNum() - 1 do ply:SetFlexWeight(i, 0) end
-	for i = 0, 95 do ply:SetFlexWeight(i, 0) end
+	if not A_AM.ActMod.FacialSyncs[ply] then return end
+	resetWeights(ply)
 	A_AM.ActMod.FacialSyncs[ply] = nil
 end
 
@@ -439,8 +435,7 @@ local function ApplyFrame( ent, s, flexDet,frame )
 	local mdl = ent:GetModel()
 	
 	if s.lastModel ~= mdl then
-		for i = 0, ent:GetFlexNum() - 1 do ent:SetFlexWeight(i,0) end
-		for i = 0, 95 do ent:SetFlexWeight(i, 0) end
+		resetWeights(ent)
 		s.lastModel = mdl
 		s.TmpGetFlexs = {}
 		if CLIENT then A_AM.ActMod.FacialSyncs.aaHUD_Data = {} end
@@ -463,28 +458,17 @@ local function ApplyFrame( ent, s, flexDet,frame )
 end
 
 
-local function A_AMFlex_TmpGF( ply,state )
-	if not IsValid(ply) then return end
-	local GMdl = ply:GetModel()
-	local TmpGetFlexs = state.TmpGetFlexs
-	if state.lastModel and state.lastModel == GMdl or istable(TmpGetFlexs) or table.IsEmpty(TmpGetFlexs) then
-		for i = 0, ply:GetFlexNum() - 1 do
-			local iv = TmpGetFlexs and TmpGetFlexs[i]
-			if iv then ply:SetFlexWeight(i, iv) print(i,iv) end
-		end
+-- Multiple aliases can resolve to one flex. Keep the original first match.
+local function flexIndex(data)
+	if data.byName then return data.byName end
+	local index = {}
+	for _, flex in pairs(data.flexTable) do
+		if flex.n and flex.i and not index[flex.n] then index[flex.n] = flex.i end
 	end
+	data.byName = index
+	return index
 end
 
-local function GetPreviousFlexValue(flexDefs, currentIndex, flexN ,Agin)
-	local aaa = not Agin and currentIndex == 1 and 0 or Agin and currentIndex == 1 and table.Count(flexDefs) or currentIndex - 1
-	if aaa ~= 0 then
-		local prev = flexDefs[aaa]
-		if prev and prev[2] and prev[2][flexN] then
-			return prev[2][flexN]
-		end
-	end
-	return 0
-end
 local function SysThinkRn_v1(ent,state)
 	if not ent.GetCycle then return end
 	local mdl = ent:GetModel()
@@ -492,8 +476,7 @@ local function SysThinkRn_v1(ent,state)
 	local flexDefs = A_AM.ActMod.FacialSyncs.TFlexs[state.LinkedEmote]
 	if not istable(flexDefs) or flexDefs.isTF or not istable(flexDefs.tf) then return end
 	if state.lastModel ~= mdl then
-		for i = 0, ent:GetFlexNum() - 1 do ent:SetFlexWeight(i,0) end
-		for i = 0, 95 do ent:SetFlexWeight(i, 0) end
+		resetWeights(ent)
 		state.lastModel = mdl
 		state.TmpGetFlexs = {}
 		if CLIENT then A_AM.ActMod.FacialSyncs.aaHUD_Data = {} end
@@ -503,24 +486,21 @@ local function SysThinkRn_v1(ent,state)
 		local defc = def[1]
 		if cycle >= defc[1] and cycle < defc[2] then
 			if i >= 2 then state.Agin = true end
+			local byName = flexIndex(faceData)
+			local progress = math.Clamp((cycle - defc[1]) / (defc[2] - defc[1]), 0, 1)
+			local previous = i - 1
+			if i == 1 and state.Agin then previous = table.Count(flexDefs.tf) end
+			local prior = flexDefs.tf[previous]
+			local values = prior and prior[2]
+			local hud = CLIENT and ent == LocalPlayer() and A_AM.ActMod.FacialSyncs.aaHUD_Data
 			for kn, val in ipairs(def[2]) do
-				local NumName = flexDefs.allFlexNames_Bum[kn]
-				if faceData and faceData.flexTable then
-					for k, VTb in pairs( faceData.flexTable ) do
-						if VTb.n and VTb.i then
-							local Name,id = VTb.n,VTb.i
-							if Name ~= NumName then continue end
-							local progress = (cycle - defc[1]) / (defc[2] - defc[1])
-							progress = math.Clamp(progress, 0, 1)
-							local from = GetPreviousFlexValue(flexDefs.tf, i, kn ,state.Agin)
-							local new = Lerp(progress, from, val)
-							ent:SetFlexWeight(id, new)
-							if not state.TmpGetFlexs then state.TmpGetFlexs = {} end
-							state.TmpGetFlexs[id] = new
-							if CLIENT and ent == LocalPlayer() then A_AM.ActMod.FacialSyncs.aaHUD_Data[Name] = {new,id} end
-							break
-						end
-					end
+				local name = flexDefs.allFlexNames_Bum[kn]
+				local id = byName[name]
+				if id then
+					local weight = Lerp(progress, values and values[kn] or 0, val)
+					ent:SetFlexWeight(id, weight)
+					state.TmpGetFlexs[id] = weight
+					if hud then hud[name] = {weight,id} end
 				end
 			end
 			break
@@ -535,7 +515,7 @@ local function SysThinkRn_v2(ply,state)
 	local flexDet = A_AM.ActMod.FacialSyncs.TFlexs[state.LinkedEmote]
 	if flexDet then
 		local frame = CalcFrame( ply,flexDet.FPS or 30 )
-		if not state.lastFrame or frame ~= state.lastFrame then
+		if frame ~= state.lastFrame or state.lastModel ~= ply:GetModel() then
 			ApplyFrame( ply, state, flexDet,frame )
 			state.lastFrame = frame
 		end
@@ -543,8 +523,8 @@ local function SysThinkRn_v2(ply,state)
 end
 
 function A_AM.ActMod.Flex_ThinkPly( ply )
-	if SERVER and (GetConVarNumber("actmod_sv_syflex") == 0 or GetConVarNumber("actmod_sv_syflex") == 2) then return end
-	if CLIENT and (GetConVarNumber("actmod_sv_syflex") == 0 or GetConVarNumber("actmod_sv_syflex") == 1) then return end
+	local mode = GetConVarNumber('actmod_sv_syflex')
+	if mode == 0 or SERVER and mode == 2 or CLIENT and mode == 1 then return end
 	if not IsValid(ply) then return end
 	local state = A_AM.ActMod.FacialSyncs[ply]
 	if istable(state) then
@@ -553,12 +533,15 @@ function A_AM.ActMod.Flex_ThinkPly( ply )
 end
 
 function A_AM.ActMod.Flex_Think()
-	if SERVER and (GetConVarNumber("actmod_sv_syflex") == 0 or GetConVarNumber("actmod_sv_syflex") == 2) then return end
-	if CLIENT and (GetConVarNumber("actmod_sv_syflex") == 0 or GetConVarNumber("actmod_sv_syflex") == 1) then return end
-	for k, ply in pairs(player.GetAll()) do
-		if ply:A_ActMod_GetIsAct() then
-			local state = A_AM.ActMod.FacialSyncs[ply]
-			if istable(state) and state.Active then
+	local mode = GetConVarNumber('actmod_sv_syflex')
+	if mode == 0 or SERVER and mode == 2 or CLIENT and mode == 1 then return end
+	local syncs = A_AM.ActMod.FacialSyncs
+	for ply, state in pairs(syncs) do
+		-- String keys hold the shared databases and methods.
+		if not isstring(ply) and istable(state) and state.Active then
+			if not IsValid(ply) then
+				syncs[ply] = nil
+			elseif ply:A_ActMod_GetIsAct() then
 				if state.IsTF then SysThinkRn_v1(ply,state) else SysThinkRn_v2(ply,state) end
 			end
 		end

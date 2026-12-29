@@ -125,72 +125,27 @@ local function aSBodygroup( ent,atb )
 			if istable(bg) and (isstring(bg[1]) or isnumber(bg[1])) and isnumber(bg[2]) then
 				local id, value = bg[1], bg[2]
 				if isstring(id) then id = ent:FindBodygroupByName(id) end
-				if id and id >= 0 then ent:SetBodygroup(id, value) end print(id, value)
+				if id and id >= 0 then ent:SetBodygroup(id, value) end
 			end
 		end
 	end
 end
 
-local function CMl( pl,Tabmd,nn )
-	if table.Count(Tabmd) ~= 0 then
-		local Tmd = table.Copy(Tabmd)
-		if nn and nn > 0 and nn < 5 then
-			if Tmd["NAtosize"] then Tmd["size"] = Tmd["size"] * A_AM.ActMod:HMX(pl)[3] * 0.0165 end
-			if nn == 1 then
-				if pl.AAct_mdl1 and IsValid(pl.AAct_mdl1) then
-				else
-					if pl.AAct_mdl1 then pl.AAct_mdl1:Remove() pl.AAct_mdl1 = nil end
-					pl.AAct_mdl1 = ClientsideModel(Tmd["mdl"], RENDERGROUP_OTHER)
-					if pl.AAct_mdl1 and IsValid(pl.AAct_mdl1) then
-						if Tmd["Mat"] then pl.AAct_mdl1:SetMaterial(Tmd["Mat"]) end
-						if Tmd["Skin"] then pl.AAct_mdl1:SetSkin(Tmd["Skin"]) end
-						if Tmd["BGrp"] then aSBodygroup( pl.AAct_mdl1,Tmd["BGrp"] ) end
-						pl.AAct_mdl1:SetNoDraw(true)
-						pl.AAct_Tmdl1 = Tmd
-					end
-				end
-			elseif nn == 2 then
-				if pl.AAct_mdl2 and IsValid(pl.AAct_mdl2) then
-				else
-					if pl.AAct_mdl2 then pl.AAct_mdl2:Remove() pl.AAct_mdl2 = nil end
-					pl.AAct_mdl2 = ClientsideModel(Tmd["mdl"], RENDERGROUP_OTHER)
-					if pl.AAct_mdl2 and IsValid(pl.AAct_mdl2) then
-						if Tmd["Mat"] then pl.AAct_mdl2:SetMaterial(Tmd["Mat"]) end
-						if Tmd["Skin"] then pl.AAct_mdl2:SetSkin(Tmd["Skin"]) end
-						if Tmd["BGrp"] then aSBodygroup( pl.AAct_mdl2,Tmd["BGrp"] ) end
-						pl.AAct_mdl2:SetNoDraw(true)
-						pl.AAct_Tmdl2 = Tmd
-					end
-				end
-			elseif nn == 3 then
-				if pl.AAct_mdl3 and IsValid(pl.AAct_mdl3) then
-				else
-					if pl.AAct_mdl3 then pl.AAct_mdl3:Remove() pl.AAct_mdl3 = nil end
-					pl.AAct_mdl3 = ClientsideModel(Tmd["mdl"], RENDERGROUP_OTHER)
-					if pl.AAct_mdl3 and IsValid(pl.AAct_mdl3) then
-						if Tmd["Mat"] then pl.AAct_mdl3:SetMaterial(Tmd["Mat"]) end
-						if Tmd["Skin"] then pl.AAct_mdl3:SetSkin(Tmd["Skin"]) end
-						if Tmd["BGrp"] then aSBodygroup( pl.AAct_mdl3,Tmd["BGrp"] ) end
-						pl.AAct_mdl3:SetNoDraw(true)
-						pl.AAct_Tmdl3 = Tmd
-					end
-				end
-			elseif nn == 4 then
-				if pl.AAct_mdl4 and IsValid(pl.AAct_mdl4) then
-				else
-					if pl.AAct_mdl4 then pl.AAct_mdl4:Remove() pl.AAct_mdl4 = nil end
-					pl.AAct_mdl4 = ClientsideModel(Tmd["mdl"], RENDERGROUP_OTHER)
-					if pl.AAct_mdl4 and IsValid(pl.AAct_mdl4) then
-						if Tmd["Mat"] then pl.AAct_mdl4:SetMaterial(Tmd["Mat"]) end
-						if Tmd["Skin"] then pl.AAct_mdl4:SetSkin(Tmd["Skin"]) end
-						if Tmd["BGrp"] then aSBodygroup( pl.AAct_mdl4,Tmd["BGrp"] ) end
-						pl.AAct_mdl4:SetNoDraw(true)
-						pl.AAct_Tmdl4 = Tmd
-					end
-				end
-			end
-		end
-	end
+local function CMl(pl, definition, slot)
+	if not istable(definition) or not next(definition) then return end
+	local key, params = 'AAct_mdl' .. slot, 'AAct_Tmdl' .. slot
+	if IsValid(pl[key]) then return end
+	pl[key], pl[params] = nil, nil
+
+	local model = ClientsideModel(definition.mdl, RENDERGROUP_OTHER)
+	if not IsValid(model) then return end
+	model:SetNoDraw(true)
+	local data = table.Copy(definition)
+	if data.NAtosize then data.size = data.size * A_AM.ActMod:HMX(pl)[3] * 0.0165 end
+	if data.Mat then model:SetMaterial(data.Mat) end
+	if data.Skin then model:SetSkin(data.Skin) end
+	if data.BGrp then aSBodygroup(model, data.BGrp) end
+	pl[key], pl[params] = model, data
 end
 
 function A_AM.ActMod:AddCrMdl( pl,str,Tmd1,Tmd2,Tmd3,Tmd4 )
@@ -203,35 +158,28 @@ function A_AM.ActMod:AddCrMdl( pl,str,Tmd1,Tmd2,Tmd3,Tmd4 )
 	end
 end
 
-function A_AM.ActMod:RemoveCrMdl( pl,t )
-	if (not IsValid(pl.AAct_mdl1) and not IsValid(pl.AAct_mdl2) and not IsValid(pl.AAct_mdl3) and not IsValid(pl.AAct_mdl4) or t == "*") then
-		if pl.actmodstr then
-			pl.actmodstr = nil
+function A_AM.ActMod:RemoveCrMdl(pl, target)
+	if target == '*' or not (IsValid(pl.AAct_mdl1) or IsValid(pl.AAct_mdl2)
+		or IsValid(pl.AAct_mdl3) or IsValid(pl.AAct_mdl4)) then
+		pl.actmodstr = nil
+	end
+	for slot = 1, 4 do
+		if target == '*' or target == 'mdl' .. slot then
+			local key = 'AAct_mdl' .. slot
+			local model = pl[key]
+			pl[key], pl['AAct_Tmdl' .. slot] = nil, nil
+			if IsValid(model) then model:Remove() end
 		end
 	end
-	if (t == "mdl1" or t == "*") and pl.AAct_mdl1 and IsValid(pl.AAct_mdl1) then
-		pl.AAct_mdl1:Remove()
-		pl.AAct_mdl1 = nil
-		pl.AAct_Tmdl1 = nil
-	end 
-	if (t == "mdl2" or t == "*") and pl.AAct_mdl2 and IsValid(pl.AAct_mdl2) then
-		pl.AAct_mdl2:Remove()
-		pl.AAct_mdl2 = nil
-		pl.AAct_Tmdl2 = nil
-	end 
-	if (t == "mdl3" or t == "*") and pl.AAct_mdl3 and IsValid(pl.AAct_mdl3) then
-		pl.AAct_mdl3:Remove()
-		pl.AAct_mdl3 = nil
-		pl.AAct_Tmdl3 = nil
-	end 
-	if (t == "mdl4" or t == "*") and pl.AAct_mdl4 and IsValid(pl.AAct_mdl4) then
-		pl.AAct_mdl4:Remove()
-		pl.AAct_mdl4 = nil
-		pl.AAct_Tmdl4 = nil
-	end 
 end
 
-
+hook.Add('EntityRemoved', 'ActModPlus.PlayerProps', function(ent, fullUpdate)
+	if fullUpdate or not ent:IsPlayer() then return end
+	if ent.AAct_mdl1 or ent.AAct_mdl2 or ent.AAct_mdl3 or ent.AAct_mdl4 then
+		A_AM.ActMod:RemoveCrMdl(ent, '*')
+	end
+	if A_AM.ActMod.FacialSyncs then A_AM.ActMod.FacialSyncs[ent] = nil end
+end)
 
 concommand.Add("actmod_menu", function(ply, cmd, args) if ply.CKeyAct_UseMenu then ply.CKeyAct_UseMenu = nil else ply.CKeyAct_UseMenu = true end end)
 concommand.Add("+actmod_menu", function(ply, cmd, args) if ply.CKeyAct_UseMenu != true then ply.CKeyAct_UseMenu = true end end)
@@ -354,10 +302,8 @@ function A_AM.ActMod:aPlyEmot(pl,atXt,tst)
 			pl.ActMod_OneStart = true
 			pl.ActMod_CurTStart = CurTime()
 		end
-		if pl.aSysTab["OneStart1_ID"] ~= "" then
-			local Tta = string.Explode("|", pl.aSysTab["OneStart1_ID"], true)
-			if Tta and istable(Tta) and Tta[1] then aOld = Tta[1] end
-		end
+		local old = pl.aSysTab.OneStart1_ID
+		if old ~= '' then aOld = old:match('^[^|]*') end
 		local atXtOld = pl:GetNWString("A_ActMod.OneStart1","")
 		atXt = atXt or atXtOld
 		pl.aSysTab["RNBER"] = pl.aSysTab["RNBER"] +1
@@ -366,7 +312,8 @@ function A_AM.ActMod:aPlyEmot(pl,atXt,tst)
 		pl.aaBThinStrt = nil
 		if not pl.ActModClock then pl:SetCycle(0) end
 		if atXt ~= "" then
-			local TtXt = string.Explode("|", atXt, true)
+			local state = pl.aSysTab
+			local TtXt = state.pendingStart == atXt and state.pendingFields or string.Explode("|", atXt, true)
 			if TtXt and istable(TtXt) and TtXt[2] then
 				pl.ActMod_CurTRun = tonumber(TtXt[2]) or CurTime()
 				if TtXt[1] == aOld then pl:ResetSequenceInfo() end
@@ -436,6 +383,7 @@ end
 
 
 function A_AM.ActMod:aLLPly(ply)
+	local pitch
 	for k, pl in player.Iterator() do
 		if not IsValid(pl) then continue end
 		if not pl.aSysTab then
@@ -456,17 +404,17 @@ function A_AM.ActMod:aLLPly(ply)
 				if state.pendingStart ~= start then
 					local fields = string.Explode("|", start, true)
 					local due = tonumber(fields[13])
-					state.pendingStart = start
+					state.pendingStart, state.pendingFields = start, fields
 					state.pendingValid = fields[2] ~= nil
 					state.pendingDue = due and due > 0 and due or nil
 				end
 				pl.aaBThinStrt = state.pendingDue
 				if state.pendingValid and (clock or not pl.aaBThinStrt or pl.aaBThinStrt < CurTime()) then
-					state.pendingStart = nil
 					A_AM.ActMod:aPlyEmot(pl)
+					state.pendingStart, state.pendingFields = nil, nil
 				end
 			elseif state.pendingStart then
-				state.pendingStart, pl.aaBThinStrt = nil, nil
+				state.pendingStart, state.pendingFields, pl.aaBThinStrt = nil, nil, nil
 			end
 			if not clock and (not pl.aaBThinStrt or pl.aaBThinStrt < CurTime()) then
 				local cycle = pl:GetNWString("A_ActMod.OneStart3", "")
@@ -482,7 +430,7 @@ function A_AM.ActMod:aLLPly(ply)
 
 			if pl.AAct_S1 or pl.AAct_S2 or pl.AAct_S3 then
 				local dir = pl:GetNWString("A_ActMod.TmpDir", "")
-				local pitch = math.Clamp(100 * self:GetFinalTimeScale(), 0, 255)
+				pitch = pitch or math.Clamp(100 * self:GetFinalTimeScale(), 0, 255)
 				local center = LLSond(pl, pl.AAct_S1, "1", dir, pitch)
 				center = LLSond(pl, pl.AAct_S2, "2", dir, pitch, center)
 				LLSond(pl, pl.AAct_S3, "3", dir, pitch, center)
@@ -491,21 +439,11 @@ function A_AM.ActMod:aLLPly(ply)
 			A_AM.ActMod:aDrwnMDLs( pl )
 		else
 			if pl.ActModClock then self.DanceClock.Clear(pl) end
-			if pl.aSysTab.pendingStart then pl.aSysTab.pendingStart, pl.aaBThinStrt = nil, nil end
-			if pl.aSysTab and pl.aSysTab["OneStart2_ID"] ~= pl:GetNWString("A_ActMod.OneStart2","") then
-				if not pl:A_ActMod_GetIsAct() then
-					A_AM.ActMod:aStpEmot(pl)
-				elseif ( pl.aaB22tit or 0) < CurTime() then
-					pl.aaB22tit = CurTime() + 0.2
-					if not pl.aaB22tat then pl.aaB22tat = 0 end
-					if pl.aaB22tat > 10 then
-						A_AM.ActMod:aStpEmot(pl)
-						else
-						pl.aaB22tat = pl.aaB22tat +1
-					end
-				end
+			if pl.aSysTab.pendingStart then pl.aSysTab.pendingStart, pl.aSysTab.pendingFields, pl.aaBThinStrt = nil, nil, nil end
+			if pl.aSysTab.OneStart2_ID ~= pl:GetNWString("A_ActMod.OneStart2","") then
+				A_AM.ActMod:aStpEmot(pl)
 			end
-			
+
 			if pl.AAct_S1 and istable(pl.AAct_S1) then trRemoveSoinds(pl,"1") end
 			if pl.AAct_S2 and istable(pl.AAct_S2) then trRemoveSoinds(pl,"2") end
 			if pl.AAct_S3 and istable(pl.AAct_S3) then trRemoveSoinds(pl,"3") end
@@ -558,21 +496,9 @@ function A_AM.ActMod:Think(ply)
 	local aIsAct = ply:A_ActMod_GetIsAct()
 	if aIsAct and A_AM.ActMod.a_actmod_wassed == false then
 		A_AM.ActMod.a_actmod_wassed = true
-	elseif !aIsAct and A_AM.ActMod.a_actmod_wassed == true then
-		if not aIsAct then
-			A_AM.ActMod.a_actmod_wassed = false
-			ply.bTNoIsAct = 0
-		elseif (ply.aTNoIsAct or 0) > CurTime() then
-			ply.aTNoIsAct = CurTime() + 0.4
-			if not ply.bTNoIsAct then ply.bTNoIsAct = 0 end
-			if ply.bTNoIsAct > 6 then
-				A_AM.ActMod.a_actmod_wassed = false
-				ply.bTNoIsAct = 0
-				net.Start( "A_AM.ActMod.ClToSv_Tab" ) net.WriteTable( {"CancelCamera"} ) net.SendToServer()
-			else
-				ply.bTNoIsAct = ply.bTNoIsAct +1
-			end
-		end
+	elseif not aIsAct and A_AM.ActMod.a_actmod_wassed == true then
+		A_AM.ActMod.a_actmod_wassed = false
+		ply.bTNoIsAct = 0
 	end
 	if GetConVarNumber("actmod_sv_a_move") ~= 0 and (ply:KeyDown(IN_FORWARD) or ply:KeyDown(IN_BACK) or ply:KeyDown(IN_MOVELEFT) or ply:KeyDown(IN_MOVERIGHT)) then ply.ActMod_TimMenRe = CurTime() + 0.5 end
 
@@ -703,8 +629,12 @@ local function StartMaterialWarmup(ply)
 			hook.Remove("Think", warmupHook)
 			return
 		end
-		local deadline = SysTime() + 0.00075
-		for i = 1, 12 do
+		-- Back off on slow frames, but always advance at least one item.
+		local dt = RealFrameTime()
+		local budget = dt > 1/35 and 0.00015 or dt > 1/55 and 0.00035 or 0.00075
+		local deadline = SysTime() + budget
+		local limit = dt > 1/35 and 2 or dt > 1/55 and 5 or 12
+		for i = 1, limit do
 			local ok, err = coroutine.resume(worker)
 			if not ok or coroutine.status(worker) == "dead" then
 				hook.Remove("Think", warmupHook)

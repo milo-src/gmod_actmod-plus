@@ -1,23 +1,20 @@
 if not A_AM or not A_AM.ActMod or not A_AM.ActMod.SetChfg then return end
 A_AM.ActMod.bessys_2 = true
 
-function A_AM.ActMod:A_AddRemvPly( pl,Tply,adtimr )
-	if A_AM.ActMod.a_TabPlysNoClp == nil or not istable(A_AM.ActMod.a_TabPlysNoClp) then A_AM.ActMod.a_TabPlysNoClp = {} end
-	local TbS = A_AM.ActMod.a_TabPlysNoClp
-	if TbS and istable(TbS) and Tply and IsValid(Tply) and Tply:IsPlayer() then
-		local PTa = Tply:SteamID64() .."_#._"..Tply:Nick()
-		if not TbS[PTa] then TbS[PTa] = { Name = Tply:Nick() ,Ply = Tply ,OK = false ,STimer = CurTime() } end
-		if TbS[PTa] then
-			if adtimr and isnumber(adtimr) then TbS[Tply:SteamID64() .."_#._"..Tply:Nick()]["+STimer"] = adtimr end
-			if not TbS[PTa].CGroup then
-				TbS[PTa].CGroup = Tply:GetCollisionGroup()
-				TbS[PTa].Avoid = Tply:GetAvoidPlayers()
-				TbS[PTa].GetCustom = Tply:GetCustomCollisionCheck()
-			end
-			Tply:SetCollisionGroup( COLLISION_GROUP_PASSABLE_DOOR ) Tply:SetAvoidPlayers( false ) Tply:SetCustomCollisionCheck( true )
-		end
-		if not table.HasValue(TbS.TTrRemvPly, Tply) then table.insert(TbS.TTrRemvPly,Tply) end
+function A_AM.ActMod:A_AddRemvPly(_, ply, extra)
+	if not IsValid(ply) or not ply:IsPlayer() then return end
+	local pending = self.a_TabPlysNoClp or {}
+	self.a_TabPlysNoClp = pending
+	if not pending[ply] then
+		pending[ply] = {
+			Ply = ply, STimer = CurTime(), CGroup = ply:GetCollisionGroup(),
+			Avoid = ply:GetAvoidPlayers(), GetCustom = ply:GetCustomCollisionCheck()
+		}
 	end
+	if isnumber(extra) then pending[ply]['+STimer'] = extra end
+	ply:SetCollisionGroup(COLLISION_GROUP_PASSABLE_DOOR)
+	ply:SetAvoidPlayers(false)
+	ply:SetCustomCollisionCheck(true)
 end
 function A_AM.ActMod:A_EndJoing( pl )
 	if pl.aGetPlyjoing and istable(pl.aGetPlyjoing) and pl.aGetPlyjoing.T and IsValid(pl.aGetPlyjoing.pl1) then
@@ -108,8 +105,7 @@ function A_AM.ActMod:hereIsGood( ply,ply2,ta2,ItS )
 			local aaw = true
 			if ent:IsPlayer() then
 				local TbS = A_AM.ActMod.a_TabPlysNoClp
-				local EPly = ent:SteamID64() .."_#._"..ent:Nick()
-				if ( TbS and TbS[EPly] ) or (ent == ply or ent == ply2) then aaw = false end
+				if ( TbS and TbS[ent] ) or (ent == ply or ent == ply2) then aaw = false end
 			end
 			if aaw then return true end
 		end
@@ -408,9 +404,14 @@ function A_AM.ActMod.ActGrpP:RemoveTabPly( ply )
 	end
 end
 local aA_retime = CurTime() + 5.5
+local hadTeams = true
 hook.Add( "Think", "AGrpP_Think", function()
 	if (aA_retime or 0) < CurTime() then
 		aA_retime = CurTime() + 0.4
+		local teams = A_AM.ActMod.ActGrpP.TabCTDance.CrTeamDance
+		-- One last pass clears stale membership after the final team closes.
+		if not hadTeams and not next(teams) then return end
+		hadTeams = next(teams) ~= nil
 		for k, v in pairs( A_AM.ActMod.ActGrpP.TabCTDance["CrTeamDance"] ) do
 			if v["GetPlayers"] then
 				for k2, v2 in pairs( v["GetPlayers"] ) do
@@ -443,7 +444,7 @@ hook.Add( "Think", "AGrpP_Think", function()
 				end
 			end
 		end
-		for k, Ply in pairs(player.GetAll()) do
+		for _, Ply in player.Iterator() do
 			if IsValid(Ply) and Ply.ActMod_TC_TblPly then
 				local TC_TblPly = Ply.ActMod_TC_TblPly
 				if TC_TblPly["id64Team"] != "" and A_AM.ActMod.ActGrpP.TabCTDance["CrTeamDance"][TC_TblPly["id64Team"]] then
@@ -925,42 +926,40 @@ end
 function A_AM.ActMod:IsValidTPosition(ent)
     local pos = ent:GetPos()
     local ang = ent:GetRenderAngles()
-    local seqinfo = ent:GetSequenceInfo(ent:GetSequence())
-    if seqinfo.activityname:len() < 1 then seqinfo.activityname = "ACT_INVALID" end
+    local seq, model = ent:GetSequence(), ent:GetModel()
+    local box = ent.ActModSequenceBounds
+    if not box or box.seq ~= seq or box.model ~= model then
+        local info = ent:GetSequenceInfo(seq)
+        if not info or not info.bbmin or not info.bbmax then return true end
+        local mn, mx = info.bbmin, info.bbmax
+        box = {seq=seq, model=model, corners={
+            Vector(mn.x,mn.y,mn.z), Vector(mn.x,mn.y,mx.z),
+            Vector(mn.x,mx.y,mn.z), Vector(mn.x,mx.y,mx.z),
+            Vector(mx.x,mn.y,mn.z), Vector(mx.x,mn.y,mx.z),
+            Vector(mx.x,mx.y,mn.z), Vector(mx.x,mx.y,mx.z)
+        }}
+        ent.ActModSequenceBounds = box
+    end
 
-    local mn = seqinfo.bbmin
-    local mx = seqinfo.bbmax
-
-    local corners = {
-        Vector(mn.x, mn.y, mn.z),
-        Vector(mn.x, mn.y, mx.z),
-        Vector(mn.x, mx.y, mn.z),
-        Vector(mn.x, mx.y, mx.z),
-        Vector(mx.x, mn.y, mn.z),
-        Vector(mx.x, mn.y, mx.z),
-        Vector(mx.x, mx.y, mn.z),
-        Vector(mx.x, mx.y, mx.z),
-    }
-
-    local wMins = Vector( math.huge,  math.huge,  math.huge)
-    local wMaxs = Vector(-math.huge, -math.huge, -math.huge)
-
-    for _, corner in ipairs(corners) do
-        local w = LocalToWorld(corner, ang, pos, ang)
-        if w.x < wMins.x then wMins.x = w.x end
-        if w.y < wMins.y then wMins.y = w.y end
-        if w.z < wMins.z then wMins.z = w.z end
-        if w.x > wMaxs.x then wMaxs.x = w.x end
-        if w.y > wMaxs.y then wMaxs.y = w.y end
-        if w.z > wMaxs.z then wMaxs.z = w.z end
+    -- The bounds are relative to the player. Always trace the live world.
+    if box.pitch ~= ang.p or box.yaw ~= ang.y or box.roll ~= ang.r then
+        local lo = Vector(math.huge, math.huge, math.huge)
+        local hi = Vector(-math.huge, -math.huge, -math.huge)
+        for _, corner in ipairs(box.corners) do
+            local w = LocalToWorld(corner, ang, vector_origin, ang)
+            lo.x, lo.y, lo.z = math.min(lo.x,w.x), math.min(lo.y,w.y), math.min(lo.z,w.z)
+            hi.x, hi.y, hi.z = math.max(hi.x,w.x), math.max(hi.y,w.y), math.max(hi.z,w.z)
+        end
+        box.mins, box.maxs = lo/1.1, hi/1.1
+        box.pitch, box.yaw, box.roll = ang.p, ang.y, ang.r
     end
 
     local aaup = Vector(0,0,ent:OBBMaxs().z/3)
     local tr = util.TraceHull({
         start  = pos+aaup,
         endpos = pos+aaup,
-        mins   = (wMins - pos)/1.1,
-        maxs   = (wMaxs - pos)/1.1,
+        mins   = box.mins,
+        maxs   = box.maxs,
         filter = ent,
         mask   = MASK_SOLID_BRUSHONLY
     })

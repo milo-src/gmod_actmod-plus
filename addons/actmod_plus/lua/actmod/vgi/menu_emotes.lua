@@ -47,6 +47,17 @@ local function DrawColorCircles(x, y,baseRadius,count,spacing,thickness,speed,co
 	end
 end
 
+-- Cache successful icon loads only. Late mounts can supply missing files.
+local wheelIcons = {}
+local function wheelIcon(path)
+	local mat = wheelIcons[path]
+	if not mat then
+		mat = Material(path, 'noclamp smooth')
+		if mat and not mat:IsError() then wheelIcons[path] = mat end
+	end
+	return mat
+end
+
 A_AM.ActMod.wMatCache = A_AM.ActMod.wMatCache or {}
 function A_AM.ActMod:GetWMaterial(matPath, width, height)
     width = width or 64
@@ -1071,9 +1082,9 @@ Actoji.OpenEmote = function(self,vrShow)
 			local hwa = math.max(math.min(math.Remap(AlpBse,180,240,0,255),255),0)
 			surface.SetDrawColor( A_AM.ActMod:aIsRdy(ply) and Color(255, 255, 255, hwa) or Color(255, 100, 100, hwa) )
 			if GetConVarNumber("actmod_cl_stibox") > 1 then
-				surface.SetMaterial(Material("materials/actmod/sm_hover" .. tostring(GetConVarNumber("actmod_cl_stibox")) .. ".png", "noclamp smooth"))
+				surface.SetMaterial(wheelIcon("materials/actmod/sm_hover" .. tostring(GetConVarNumber("actmod_cl_stibox")) .. ".png"))
 			else
-				surface.SetMaterial(Material("materials/actmod/sm_hover.png", "noclamp smooth"))
+				surface.SetMaterial(wheelIcon("materials/actmod/sm_hover.png"))
 			end
 			surface.DrawTexturedRect(0, 0, w, h-10)
 			
@@ -1100,7 +1111,7 @@ Actoji.OpenEmote = function(self,vrShow)
 					surface.SetMaterial(s.Material)
 					surface.DrawTexturedRect(cw+3,ch+3,zw-6,zh-6)
 					surface.SetDrawColor(255, 255, 255, AlpBse*Aclor)
-					surface.SetMaterial(Material("actmod/imenu/ic_g.png", "noclamp smooth"))
+					surface.SetMaterial(wheelIcon("actmod/imenu/ic_g.png"))
 					surface.DrawTexturedRect(cw+3,zh/2,zw-6,zh/2-2)
 				else
 					surface.SetDrawColor(255, 255, 255, 255)
@@ -1114,7 +1125,7 @@ Actoji.OpenEmote = function(self,vrShow)
 					surface.SetMaterial(s.Material)
 					surface.DrawTexturedRect(cw+3,ch+3,zw-6,zh-6)
 					surface.SetDrawColor(255, 255, 255, AlpBse*Aclor)
-					surface.SetMaterial(Material("actmod/imenu/ic_g.png", "noclamp smooth"))
+					surface.SetMaterial(wheelIcon("actmod/imenu/ic_g.png"))
 					surface.DrawTexturedRect(cw+3,zh/2,zw-6,zh/2-2)
 				else
 					surface.SetDrawColor(255, 255, 255, AlpBse)
@@ -1143,14 +1154,14 @@ Actoji.OpenEmote = function(self,vrShow)
 			if GetConVarNumber("actmod_cl_showiconsml") ~= 0 then
 				if e.aFrvl then
 					surface.SetDrawColor(0, 0, 0, AlpBse)
-					surface.SetMaterial(Material("actmod/imenu/is_featured.png", "noclamp smooth"))
+					surface.SetMaterial(wheelIcon("actmod/imenu/is_featured.png"))
 					surface.DrawTexturedRect(w-24, 0, 24, 24)
 					surface.SetDrawColor(255, 255, 255, math.Clamp((AlpBse* math.sin(CurTime() * 5))*2+AlpBse*2,0,255))
 					surface.DrawTexturedRect(w-22, 2, 20, 20)
 				end
 				if e.aEdit then
 					surface.SetDrawColor(0, 0, 0, AlpBse)
-					surface.SetMaterial(Material("icon16/bullet_wrench.png", "noclamp smooth"))
+					surface.SetMaterial(wheelIcon("icon16/bullet_wrench.png"))
 					surface.DrawTexturedRect(w-24, 25, 24, 24)
 					surface.SetDrawColor(255, 255, 255, math.Clamp((AlpBse* math.sin(CurTime() * 5))*2+AlpBse*2,0,255))
 					surface.DrawTexturedRect(w-22, 27, 20, 20)
@@ -1170,28 +1181,28 @@ Actoji.OpenEmote = function(self,vrShow)
 					surface.SetDrawColor(255, 255, 255, s.Alpa)
 
 					if si_AM4_Amod then
-						surface.SetMaterial(Material("actmod/imenu/is_am4.png", "noclamp smooth"))
+						surface.SetMaterial(wheelIcon("actmod/imenu/is_am4.png"))
 						NIcon = "AM4"
 					elseif si_AM4_Fortnite then
-						surface.SetMaterial(Material("actmod/imenu/Is_fortnite.png", "noclamp smooth"))
+						surface.SetMaterial(wheelIcon("actmod/imenu/Is_fortnite.png"))
 						NIcon = "AM4"
 					elseif si_AM4_MMD then
-						surface.SetMaterial(Material("actmod/imenu/is_mmd2.png", "noclamp smooth"))
+						surface.SetMaterial(wheelIcon("actmod/imenu/is_mmd2.png"))
 						NIcon = "AM4"
 					elseif si_AM4_PUBG then
-						surface.SetMaterial(Material("actmod/imenu/is_pubg.png", "noclamp smooth"))
+						surface.SetMaterial(wheelIcon("actmod/imenu/is_pubg.png"))
 						NIcon = "AM4"
 					elseif si_AM4_Mixamo then
-						surface.SetMaterial(Material("actmod/imenu/is_mixamo.png", "noclamp smooth"))
+						surface.SetMaterial(wheelIcon("actmod/imenu/is_mixamo.png"))
 						NIcon = "AM4"
 					elseif si_Gmod_Taunt then
-						surface.SetMaterial(Material("actmod/imenu/is_gmod.png", "noclamp smooth"))
+						surface.SetMaterial(wheelIcon("actmod/imenu/is_gmod.png"))
 						NIcon = "( G )"
 					elseif si_CTA_Other or s_CTA_Other then
-						surface.SetMaterial(Material(isstring(IMeNum) and IMeNum or "actmod/imenu/i_cusr.png", "noclamp smooth"))
+						surface.SetMaterial(wheelIcon(isstring(IMeNum) and IMeNum or "actmod/imenu/i_cusr.png"))
 						NIcon = "CTM"
 					else
-						surface.SetMaterial(Material("icon64/tool.png", "noclamp smooth"))
+						surface.SetMaterial(wheelIcon("icon64/tool.png"))
 						NIcon = "None"
 					end
 					local a0 = math.min(h*0.06,80)
@@ -1378,31 +1389,31 @@ Actoji.OpenEmote = function(self,vrShow)
             if GSN == "actmod_sv_enabled_addso" then
                 if GetConVarNumber(GSN) == 1 then
                     if GetConVarNumber(GCN) == 1 then
-                        surface.SetMaterial(Material("icon16/sound.png", "noclamp smooth"))
+                        surface.SetMaterial(wheelIcon("icon16/sound.png"))
                     else
-                        surface.SetMaterial(Material("icon16/sound_mute.png", "noclamp smooth"))
+                        surface.SetMaterial(wheelIcon("icon16/sound_mute.png"))
                     end
                 else
-                    surface.SetMaterial(Material("icon32/muted.png", "noclamp smooth"))
+                    surface.SetMaterial(wheelIcon("icon32/muted.png"))
                 end
                 CTxtMos(ste, nil, {100, 100, 100, 130}, aR:T("LReplace_txt_Sound"), "CreditsText")
             elseif GSN == "actmod_sv_enabled_addef" then
                 if GetConVarNumber(GSN) == 1 then
                     if GetConVarNumber(GCN) == 1 then
-                        surface.SetMaterial(Material("actmod/imenu/ic_star_01.png", "noclamp smooth"))
+                        surface.SetMaterial(wheelIcon("actmod/imenu/ic_star_01.png"))
                     else
-                        surface.SetMaterial(Material("actmod/imenu/ic_star_02.png", "noclamp smooth"))
+                        surface.SetMaterial(wheelIcon("actmod/imenu/ic_star_02.png"))
                     end
                 else
-                    surface.SetMaterial(Material("icon16/delete.png", "noclamp smooth"))
+                    surface.SetMaterial(wheelIcon("icon16/delete.png"))
                 end
                 CTxtMos(ste, nil, {100, 100, 100, 130}, aR:T("LReplace_txt_EffModl"), "CreditsText")
             elseif GCN == "A_BETT_1" then
-                surface.SetMaterial(Material("icon16/keyboard_add.png", "noclamp smooth"))
+                surface.SetMaterial(wheelIcon("icon16/keyboard_add.png"))
 
                 CTxtMos(ste, nil, {100, 150, 200, 130}, aR:T("LButt_LB_txt0"), "CreditsText")
             elseif GCN == "A_BETT_2" then
-                surface.SetMaterial(Material("icon16/group_link.png", "noclamp smooth"))
+                surface.SetMaterial(wheelIcon("icon16/group_link.png"))
 
 				if A_AM.ActMod.ActGrpP then
                     CTxtMos(ste, nil, {100, 150, 200, 130}, aR:T("LButt_LC_txt1"), "CreditsText")
@@ -1414,20 +1425,20 @@ Actoji.OpenEmote = function(self,vrShow)
 				
             elseif GCN == "A_BETT_3" then
 				CTxtMos(ste, nil, {100, 100, 100, 150}, "Stop Emote/Dance", "CreditsText")
-				surface.SetMaterial(Material("icon16/stop.png", "noclamp smooth"))
+				surface.SetMaterial(wheelIcon("icon16/stop.png"))
             elseif GCN == "A_BETT_4" then
 				CTxtMos(ste, nil, {100, 100, 100, 150}, "Stop Gesture", "CreditsText")
-				surface.SetMaterial(Material("icon16/delete.png", "noclamp smooth"))
+				surface.SetMaterial(wheelIcon("icon16/delete.png"))
 				
             elseif GCN == "actmod_cl_pageslot" then
 				CTxtMos(ste, nil, {100, 100, 100, 150}, GSN, "CreditsText")
 				if GetConVarNumber(GCN) == GSN then
-					surface.SetMaterial(Material("vgui/spawnmenu/hover", "noclamp smooth"))
+					surface.SetMaterial(wheelIcon("vgui/spawnmenu/hover"))
 					surface.DrawTexturedRect(1, 1, w - 2, h - 2)
-					surface.SetMaterial(Material("icon16/folder_go.png", "noclamp smooth"))
+					surface.SetMaterial(wheelIcon("icon16/folder_go.png"))
 				else
                     surface.SetDrawColor(Color(150, 150, 170, 255))
-					surface.SetMaterial(Material("icon16/folder.png", "noclamp smooth"))
+					surface.SetMaterial(wheelIcon("icon16/folder.png"))
 				end
             end
 

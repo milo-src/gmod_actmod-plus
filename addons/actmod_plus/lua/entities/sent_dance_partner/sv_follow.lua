@@ -366,14 +366,17 @@ local function updateParty(group, now, dt)
     end
 end
 
-local function exact(bot, leader, dt)
-    local yaw = leader:EyeAngles().y
+local function exact(bot, leader, dt, state)
+    if not state.pos then
+        state.pos, state.yaw = leader:GetPos(), leader:EyeAngles().y
+    end
+    local yaw = state.yaw
     if not bot:GetExactActive() then
-        bot:SetFormationOffset(bot:GetPos() - leader:GetPos())
+        bot:SetFormationOffset(bot:GetPos() - state.pos)
         bot:SetFormationYaw(math.AngleDifference(bot:GetAngles().y, yaw))
         bot:SetExactActive(true)
     end
-    bot:SetPos(bot:FormationPosition(leader))
+    bot:SetPos(bot:FormationPosition(leader, state.pos))
     turn(bot, yaw + bot:GetFormationYaw(), dt)
 end
 
@@ -441,9 +444,27 @@ local function updateGroups(list, now, dt)
     end
 end
 
+-- All partners sample the same player once per server tick.
+local samples = setmetatable({}, {__mode='k'})
+local tickID = 0
+local function sampleLeader(leader)
+    if not IsValid(leader) then return end
+    local state = samples[leader]
+    if not state then
+        state = {}
+        samples[leader] = state
+    end
+    if state.tick ~= tickID then
+        state.tick, state.pos = tickID, nil
+        state.active = leader:IsPlayer() and leader:Alive() and leader:GetNWBool("A_AM.ActMod.IsAct", false)
+    end
+    return state.active and state
+end
+
 hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
     if not next(followers) and not next(groups) and not next(parties) then return end
     local now, dt = CurTime(), engine.TickInterval()
+    tickID = tickID + 1
     pathBudget = 2
     for bot in pairs(followers) do
         if not IsValid(bot) then
@@ -452,8 +473,8 @@ hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
             followRoute(bot, now, dt)
         else
             local leader = bot:GetDanceLeader()
-            if not IsValid(leader) or not leader:IsPlayer() or not leader:Alive()
-                or not leader:GetNWBool("A_AM.ActMod.IsAct", false) then
+            local state = sampleLeader(leader)
+            if not state then
                 if bot.MotionLeader then stop(bot) end
             else
                 if bot.MotionLeader ~= leader then
@@ -472,7 +493,7 @@ hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
                         end
                     end
                 end
-                if not bot:GetUseNavigation() then exact(bot, leader, dt) end
+                if not bot:GetUseNavigation() then exact(bot, leader, dt, state) end
             end
         end
     end

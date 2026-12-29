@@ -57,35 +57,56 @@ function S.SearchText(id, title)
     return table.concat(parts,' ')
 end
 function S.Catalog()
-    local model = LocalPlayer():GetModel()
-    if S.catalog and S.model == model and S.acts == mod.GTabActO then return S.catalog end
+    local ply = LocalPlayer()
+    local model = ply:GetModel()
+    if S.catalog and S.acts == mod.GTabActO then
+        if S.model ~= model then
+            -- A new player model changes availability, not names or sort order.
+            for _, row in ipairs(S.catalog) do
+                row.ok = ply:LookupSequence(row.seq) >= 0
+            end
+            S.model = model
+        end
+        return S.catalog
+    end
     local cacheName = root .. 'search.json'
     local old, cache = read(cacheName), {}
-    local rows = {}
+    local rows, icons, changed = {}, {}, false
     for id, item in pairs(mod.GTabActO or {}) do
         if S.ID(id) and istable(item) and id ~= 'reference' and id ~= 'ragdoll' then
             local title = S.Name(id)
             local data = old[id]
             if not istable(data) or data.title ~= title or not isstring(data.text) then
                 data = {title=title,text=S.SearchText(id,title)}
+                changed = true
             end
             cache[id] = data
             local seq = S.Sequence(id)
-            local ok = LocalPlayer():LookupSequence(seq) >= 0
+            local ok = ply:LookupSequence(seq) >= 0
             local icon = mod:RIPng((item.ID_ACT or id) .. '.png')
+            if icons[icon] == nil then icons[icon] = file.Exists('materials/' .. icon,'GAME') end
             local pack = S.extensions[id] and 'Дополнения' or item.NoStop == 63 and 'Жесты'
                 or id:match('^amod_([^_]+)_') or 'GMod'
             rows[#rows+1] = {id=id, name=title, seq=seq, ok=ok, text=data.text,
-                pack=pack, icon=file.Exists('materials/' .. icon,'GAME') and icon or nil}
+                pack=pack, icon=icons[icon] and icon or nil}
         end
     end
     table.sort(rows,function(a,b) return a.name < b.name end)
-    if #rows > 0 then file.Write(cacheName,util.TableToJSON(cache)) end
+    if not changed then
+        for id in pairs(old) do
+            if not cache[id] then changed = true break end
+        end
+    end
+    if changed and #rows > 0 then file.Write(cacheName,util.TableToJSON(cache)) end
     S.catalog, S.model, S.acts = rows, model, mod.GTabActO
     return rows
 end
 function S.Matches(row, query)
-    return row.text:find(query,1,true) or S.Lower(prefs.aliases[row.id] or ''):find(query,1,true)
+    if query == '' or row.text:find(query,1,true) then return true end
+    local alias = prefs.aliases[row.id]
+    if not alias or alias == '' then return false end
+    if row.alias ~= alias then row.alias, row.aliasLower = alias, S.Lower(alias) end
+    return row.aliasLower:find(query,1,true) ~= nil
 end
 function S.Dance(p)
     local id = p:GetNWString('A_ActMod.TmpDir','')

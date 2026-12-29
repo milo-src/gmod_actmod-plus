@@ -371,14 +371,12 @@ function A_AM.ActMod:MListAPSond()
 				draw.SimpleText( "╮(･ᴗ･)╭", "ActMod_a6", w/2, h/2, color_white ,1,1 )
 			end
 		end
-		net.Start( "A_AM.ActMod.ClToSv_Tab",true ) net.WriteTable( {"SCVCom","G|.BListD"} ) net.SendToServer()
 		sv_panel2.GOnBDone = function(arm) sv_panel2.GTabk[arm]:Remove() sv_panel2.GTabk[arm] = nil end
 		sv_panel2.grid = vgui.Create("DIconLayout", sv_panel2)
 		sv_panel2.grid:Dock(FILL) sv_panel2.grid:SetSpaceX(5) sv_panel2.grid:SetSpaceY(5)
 		sv_panel2.Think = function()
 			if (sv_panel2.TimeTh or 0) < CurTime() then
 				sv_panel2.TimeTh = CurTime() + 5
-				net.Start( "A_AM.ActMod.ClToSv_Tab",true ) net.WriteTable( {"SCVCom","G|.BListD"} ) net.SendToServer()
 				for k, v in pairs(sv_panel2.GTabk) do
 					if not IsValid(v) or not v.daid or v.Removed or not A_AM.ActMod.Blacklist[v.daid] then
 						sv_panel2.GTabk[k]:Remove()

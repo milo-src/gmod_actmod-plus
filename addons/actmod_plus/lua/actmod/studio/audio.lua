@@ -26,7 +26,7 @@ function S.Music(p,path,slot,level,enabled,loop,fallback)
     local state = p.ActModClock
     local epoch = state and state.music or tonumber(token:match('^[^|]+|([^|]+)'))
     if not epoch then return end
-    sources[p] = {path=path, token=token, level=level, epoch=epoch, fallback=fallback,
+    sources[p] = {p=p, path=path, token=token, level=level, epoch=epoch, fallback=fallback,
         loop=loop == '0' or p.ALoopSOund or (mod.GTabActO[id] or {}).NoStop ~= nil or p:A_ActModLoop() == 1}
     return true
 end
@@ -65,20 +65,27 @@ hook.Add('Think','AMP.Music',function()
     local listener = LocalPlayer()
     if not IsValid(listener) then return end
     local best = {}
+    local enabled = GetConVarNumber('actmod_sv_enabled_addso') > 0
+    local otherCap, listenerPos, timeScale
     for p, source in pairs(sources) do
         if not IsValid(p) or not p:A_ActMod_GetIsAct() or p:GetNWString('A_ActMod.OneStart1','') ~= source.token then
             sources[p] = nil
-        elseif not p:IsDormant() and GetConVarNumber('actmod_sv_enabled_addso') > 0 then
-            local own = listener == p
-            local cap = own and GetConVarNumber('actmod_cl_soundlevel')
-                or math.min(GetConVarNumber('actmod_cl_soundlevelother'),GetConVarNumber('actmod_sv_soundlevel'))
-            local gain = math.min(cap,source.level) * S.Gain(p) / 100
-            if not own then gain = gain * math.Clamp(1 - p:GetPos():Distance(listener:GetPos())/1100,0,1)^2 end
+        elseif enabled and not p:IsDormant() then
+            local cap, attenuation
+            if listener == p then
+                cap, attenuation = GetConVarNumber('actmod_cl_soundlevel'), 1
+            else
+                otherCap = otherCap or math.min(GetConVarNumber('actmod_cl_soundlevelother'),GetConVarNumber('actmod_sv_soundlevel'))
+                listenerPos = listenerPos or listener:GetPos()
+                cap, attenuation = otherCap, math.Clamp(1 - p:GetPos():Distance(listenerPos)/1100,0,1)^2
+            end
+            local gain = math.min(cap,source.level) * S.Gain(p) / 100 * attenuation
             local opt = mod.OptSFPly and mod.OptSFPly[p:SteamID64()]
             if opt and opt.noSound then gain = 0 end
             local path = source.path
             if gain > 0 and (not best[path] or best[path].gain < gain) then
-                best[path] = {p=p, gain=gain, source=source}
+                source.gain = gain
+                best[path] = source
             end
         end
     end
@@ -87,7 +94,7 @@ hook.Add('Think','AMP.Music',function()
         local pick, ch = best[path],item.channel
         if not pick then dispose(path,item)
         elseif IsValid(ch) then
-            local state, source = pick.p.ActModClock,pick.source
+            local state, source = pick.p.ActModClock,pick
             local pos, rate = now - (state and state.music or source.epoch), 1
             if state and state.manual then
                 pos, rate = mod.DanceClock.Phase(state,now)*state.duration, state.rate
@@ -96,8 +103,17 @@ hook.Add('Think','AMP.Music',function()
             if rate <= 0 or pos < 0 or pos >= item.length then
                 if item.playing then ch:Pause() item.playing = false end
             else
-                ch:SetVolume(math.Clamp(pick.gain,0,1))
-                ch:SetPlaybackRate(math.Clamp(rate*mod:GetFinalTimeScale(),0.05,4))
+                timeScale = timeScale or mod:GetFinalTimeScale()
+                local volume = math.Clamp(pick.gain,0,1)
+                local speed = math.Clamp(rate*timeScale,0.05,4)
+                if volume ~= item.volume then
+                    ch:SetVolume(volume)
+                    item.volume = volume
+                end
+                if speed ~= item.speed then
+                    ch:SetPlaybackRate(speed)
+                    item.speed = speed
+                end
                 if not item.playing or math.abs(ch:GetTime()-pos) > 0.12 then ch:SetTime(pos) end
                 if not item.playing or ch:GetState() == GMOD_CHANNEL_STOPPED then ch:Play() item.playing = true end
             end

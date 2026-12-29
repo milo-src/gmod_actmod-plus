@@ -97,6 +97,7 @@ function ENT:ResetMirror()
     end
     self.LastLayerSequences = {}
     self.MirrorSequences = {}
+    self.AMPSoloClip = nil
     self.PropBones = nil
     self.MirrorLeader = nil
     self.LastMirrorModel = self:GetModel()
@@ -425,7 +426,9 @@ function ENT:Think()
     -- Draw owns visible poses. A slow cleanup pass must never cap animation FPS.
     if self:IsDormant() then
         if self.LastPropDance then self:ClearActModProps() end
-        self.MirrorSequences, self.AMPLastDraw = nil, nil
+        self.MirrorSequences, self.AMPLastDraw, self.AMPSoloClip = nil, nil, nil
+        local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
+        if studio and studio.ClearPose and (self.AMPRig or self.AMPFace) then studio.ClearPose(self) end
     elseif not self.AMPLastDraw or RealTime() - self.AMPLastDraw > 0.35 then
         self:UpdateDancePose(false)
     end

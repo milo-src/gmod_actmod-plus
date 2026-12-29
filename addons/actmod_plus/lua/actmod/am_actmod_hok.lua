@@ -244,15 +244,13 @@ function A_AM.ActMod:Setuphook()
 	end
 
 	if SERVER then
-		local atimTReCfg,aReSndDBL = CurTime() + 30 ,CurTime() + 10
+		local atimTReCfg = CurTime() + 30
 		hook.Add("Think", yR .."ActMod_ThinkSv", function()
 			A_AM.ActMod:Think()
 			A_AM.ActMod.ActMod_Sv_Avs()
 			if atimTReCfg < CurTime() then atimTReCfg = CurTime() + 700 A_AM.ActMod:RetChfg() end
-			if aReSndDBL < CurTime() then aReSndDBL = CurTime() + 20
-				net.Start( "A_AM.ActMod.SvToCl_Tab",true ) net.WriteTable( {">GSBListD",A_AM.ActMod.Blacklist} ) net.Broadcast()
-			end
-			if (GetConVarNumber("actmod_sv_syflex") == 1 or GetConVarNumber("actmod_sv_syflex") == 3) and A_AM.ActMod.StSysFlexs then A_AM.ActMod.Flex_Think() end
+			local flex = GetConVarNumber('actmod_sv_syflex')
+			if (flex == 1 or flex == 3) and A_AM.ActMod.StSysFlexs then A_AM.ActMod.Flex_Think() end
 		end)
 		hook.Add("OnNPCKilled", yR .."ActMod_Avs_KillNPC", function(a1, a2, a3) A_AM.ActMod.ActMod_Avs_KNPC(a1, a2, a3) end)
 		hook.Add("ActMod_CStart", yR .."ActMod_StartAct", function(Tbl,tAb,Oall,GHold)
@@ -274,45 +272,34 @@ function A_AM.ActMod:Setuphook()
 		hook.Add( "ShouldCollide", yR .."ActMod_CustomCollisions", function( ent1, ent2 )
 			if ( ent1:IsPlayer() and ent2:IsPlayer() ) then
 				local TbS = A_AM.ActMod.a_TabPlysNoClp
-				local ePl1 = ent1:SteamID64() .."_#._"..ent1:Nick()
-				local ePl2 = ent2:SteamID64() .."_#._"..ent2:Nick()
-				if TbS and ( TbS[ePl2] and TbS[ePl1] ) then
+				if TbS and TbS[ent1] and TbS[ent2] then
 					return false
 				end
 			end
 			return
 		end )
+		local tracked = {
+			['+moveright']=true, ['+moveleft']=true, ['+forward']=true, ['+back']=true,
+			['+speed']=true, ['+walk']=true, ['+jump']=true, ['+attack']=true, ['+attack2']=true
+		}
+		local function updateKey(ply, button, pressed)
+			if (ply.A_ActMod_GetHldOffTPK or 0) >= CurTime() or not ply:A_ActMod_GetIsAct() then return end
+			local key = A_AM.ActMod:BoundAction(ply, button)
+			if not tracked[key] then return end
+			ply.actmod_TabPKey = ply.actmod_TabPKey or {}
+			ply.actmod_TabPKey[key] = pressed
+			return key
+		end
 		hook.Add( "PlayerButtonDown", yR .."ActMod_PlayerButtonDown", function( ply, button )
-			if (ply.A_ActMod_GetHldOffTPK or 0) < CurTime() and ply:A_ActMod_GetIsAct() and (ply:A_ActMod_GetMoveDir() ~= 0 or ply:A_ActMod_GetMoveDir() != 7) then
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+moveright",true )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+moveleft",true )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+forward",true )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+back",true )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+speed",true )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+walk",true )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+jump",true )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+attack",true )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+attack2",true )
-				if A_AM.ActMod:AGDataKeys( ply,button,"+jump" ) and ( not ply.ActmodTSavOneStart1 or ply.ActmodTSavOneStart1 ~= ply:GetNWString("A_ActMod.OneStart1","")) then
-					if hook.Call("ActMod_DontStopAct",nil,ply,"SV_KeyStopAct") ~= true then
-						ply.ActmodTSavOneStart1 = ply:GetNWString("A_ActMod.OneStart1","")
-						A_AM.ActMod:A_ActMod_OffActing( ply )
-					end
-				end
+			if updateKey(ply, button, true) ~= '+jump' then return end
+			local start = ply:GetNWString('A_ActMod.OneStart1', '')
+			if ply.ActmodTSavOneStart1 ~= start and hook.Call('ActMod_DontStopAct',nil,ply,'SV_KeyStopAct') ~= true then
+				ply.ActmodTSavOneStart1 = start
+				A_AM.ActMod:A_ActMod_OffActing(ply)
 			end
 		end)
 		hook.Add( "PlayerButtonUp", yR .."ActMod_PlayerButtonUp", function( ply, button )
-			if (ply.A_ActMod_GetHldOffTPK or 0) < CurTime() and ply:A_ActMod_GetIsAct() and (ply:A_ActMod_GetMoveDir() ~= 0 or ply:A_ActMod_GetMoveDir() != 7) then
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+moveright",false )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+moveleft",false )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+forward",false )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+back",false )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+speed",false )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+walk",false )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+jump",false )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+attack",false )
-				A_AM.ActMod:A_ActMod_SetPKey( ply ,button,"+attack2",false )
-			end
+			updateKey(ply, button, false)
 		end)
 
 		local truSVCAng = false
@@ -489,6 +476,38 @@ function A_AM.ActMod:Setuphook()
 			end
 		end)
 		
+		local function propIndex(prop, pl, name, attachment)
+			local rig = pl:GetModel()
+			if prop.ActModRig == rig and prop.ActModPoint == name and prop.ActModAttachment == attachment then
+				return prop.ActModIndex
+			end
+			local id
+			if attachment then id = pl:LookupAttachment(name) else id = pl:LookupBone(name) end
+			if id and (not attachment or id > 0) then
+				prop.ActModRig, prop.ActModPoint = rig, name
+				prop.ActModAttachment, prop.ActModIndex = attachment, id
+			end
+			return id
+		end
+
+		local function setPropPose(params, pos, ang)
+			local pose = params.pos_ang or {}
+			pose[1], pose[2] = pos, ang
+			params.pos_ang = pose
+		end
+
+		local function drawPreparedProp(model, params)
+			model:SetupBones()
+			if params["SColor"] then render.SetColorModulation(params["SColor"][1],params["SColor"][2],params["SColor"][3]) end
+			if params["Blend"] then render.SetBlend(params["Blend"]) end
+			if not model.tHide then model:DrawModel() end
+			if params["SColor"] then render.SetColorModulation(1,1,1) end
+			if params["Blend"] then render.SetBlend( 1 ) end
+			model:SetRenderOrigin()
+			model:SetRenderAngles()
+			if params.Mat and model:GetMaterial() ~= params.Mat then model:SetMaterial(params.Mat) end
+		end
+
 		local function CrMdl( model,params,pl )
 			if not IsValid(model) or not istable(params) then return end
 			if pl ~= LocalPlayer() and not LocalPlayer():trueShowMld(pl) then return end
@@ -496,7 +515,7 @@ function A_AM.ActMod:Setuphook()
 			local size = 1
 			if next(params) then
 				if params["TypAtta"] == 1 then
-					local attach_id = pl:LookupAttachment(params["attm"])
+					local attach_id = propIndex(model, pl, params.attm, true)
 					if not attach_id then return end
 					local attach = pl:GetAttachment(attach_id)
 					if not attach then return end
@@ -507,9 +526,9 @@ function A_AM.ActMod:Setuphook()
 					model:SetAngles(ang)
 					model:SetRenderOrigin(pos)
 					model:SetRenderAngles(ang)
-					params["pos_ang"] = {pos,ang}
+					setPropPose(params, pos, ang)
 				elseif params["TypAtta"] == 2 then
-					local bone1 = pl:LookupBone(params["attm"])
+					local bone1 = propIndex(model, pl, params.attm, false)
 					if not bone1 then return end
 					local pos, ang = pl:GetBonePosition(bone1)
 					pos, ang = LocalToWorld(
@@ -521,7 +540,7 @@ function A_AM.ActMod:Setuphook()
 					local apos = pos + (ang:Forward() *params["pos_fo"]  +ang:Right() *params["pos_ri"] + ang:Up() *params["pos_up"])
 					model:SetPos( apos )
 					model:SetAngles(ang)
-					params["pos_ang"] = {apos,ang}
+					setPropPose(params, apos, ang)
 				elseif params["TypAtta"] == 3 then
 					local Asz = pl:GetModelScale()
 					if A_AM.ActMod:IsVR(pl) and vrmod and params["attm"] == "ValveBiped.Bip01_L_Hand" then
@@ -532,9 +551,9 @@ function A_AM.ActMod:Setuphook()
 						local apos = position + (angles:Forward()*params["pos_fo"]*Asz +angles:Right()*params["pos_ri"]*Asz + angles:Up()*params["pos_up"]*Asz)
 						model:SetPos( apos )
 						model:SetAngles(angles)
-						params["pos_ang"] = {apos,angles}
+						setPropPose(params, apos, angles)
 					else
-						local bone1 = pl:LookupBone(params["attm"])
+						local bone1 = propIndex(model, pl, params.attm, false)
 						if not bone1 then return end
 						local position, angles = pl:GetBonePosition(bone1)
 						angles:RotateAroundAxis(angles:Forward(), params["ang_p"])
@@ -543,10 +562,10 @@ function A_AM.ActMod:Setuphook()
 						local apos = position + (angles:Forward()*params["pos_fo"]*Asz +angles:Right()*params["pos_ri"]*Asz + angles:Up()*params["pos_up"]*Asz)
 						model:SetPos( apos )
 						model:SetAngles(angles)
-						params["pos_ang"] = {apos,angles}
+						setPropPose(params, apos, angles)
 					end
 				elseif params["TypAtta"] == 5 then
-					local bone1 = pl:LookupBone(params["attm"])
+					local bone1 = propIndex(model, pl, params.attm, false)
 					if not bone1 then return end
 					local mtxl = pl:GetBoneMatrix(bone1)
 					local position = mtxl and mtxl:GetTranslation() or Vector()
@@ -557,7 +576,7 @@ function A_AM.ActMod:Setuphook()
 					local apos = position + (angles:Forward() *params["pos_fo"]  +angles:Right() *params["pos_ri"] + angles:Up() *params["pos_up"])
 					model:SetPos( apos )
 					model:SetAngles(angles)
-					params["pos_ang"] = {apos,angles}
+					setPropPose(params, apos, angles)
 				elseif params["TypAtta"] == 0 then
 					local position, angles = pl:GetBonePosition(0)
 					angles:RotateAroundAxis(angles:Forward(), params["ang_p"])
@@ -566,7 +585,7 @@ function A_AM.ActMod:Setuphook()
 					local apos = position + (angles:Forward() *params["pos_fo"]  +angles:Right() *params["pos_ri"] + angles:Up() *params["pos_up"])
 					model:SetPos( apos )
 					model:SetAngles(angles)
-					params["pos_ang"] = {apos,angles}
+					setPropPose(params, apos, angles)
 				elseif params["TypAtta"] == -1 then
 					local angles = pl:GetRenderAngles()
 					angles:RotateAroundAxis(angles:Forward(), params["ang_p"])
@@ -582,26 +601,32 @@ function A_AM.ActMod:Setuphook()
 						end
 						local aang = Angle(model:GetParent():GetManipulateBoneAngles( 0 ).p ,model:GetParent():GetManipulateBoneAngles( 0 ).y ,0)
 						model:ManipulateBoneAngles( 0 , aang )
-						params["pos_ang"] = {apos,aang}
+						setPropPose(params, apos, aang)
 					else
 						local aang = pl:GetRenderAngles() + params["ang"]
 						model:SetAngles( aang )
-						params["pos_ang"] = {apos,aang}
+						setPropPose(params, apos, aang)
 					end
 				end
 				size = params["size"]
 			end
 			local scale = size * pl:GetModelScale()
 			if math.abs(model:GetModelScale() - scale) > 0.000001 then model:SetModelScale(scale) end
-			model:SetupBones()
-			if params["SColor"] then render.SetColorModulation(params["SColor"][1],params["SColor"][2],params["SColor"][3]) end
-			if params["Blend"] then render.SetBlend(params["Blend"]) end
-			if not model.tHide then model:DrawModel() end
-			if params["SColor"] then render.SetColorModulation(1,1,1) end
-			if params["Blend"] then render.SetBlend( 1 ) end
-			model:SetRenderOrigin()
-			model:SetRenderAngles()
-			if params.Mat and model:GetMaterial() ~= params.Mat then model:SetMaterial(params.Mat) end
+			drawPreparedProp(model, params)
+			return true
+		end
+
+		local function drawProp(model, params, pl, lighting)
+			if not model or not CrMdl(model, params, pl) or not lighting then return end
+			-- The flashlight passes use the pose prepared by the normal draw.
+			render.RenderFlashlights(function()
+				if not IsValid(model) then return end
+				if params.TypAtta == 1 and params.pos_ang then
+					model:SetRenderOrigin(params.pos_ang[1])
+					model:SetRenderAngles(params.pos_ang[2])
+				end
+				drawPreparedProp(model, params)
+			end)
 		end
 
 		local function aDrwnMDLs(pl,iredr)
@@ -612,30 +637,11 @@ function A_AM.ActMod:Setuphook()
 			if not iredr and not hasProps then return end
 			if pl:Alive() and pl:A_ActMod_GetIsAct() then
 				if hasProps then
-					if iredr then
-						if model1 and IsValid(model1) then
-							CrMdl( model1,pl.AAct_Tmdl1,pl )
-							render.RenderFlashlights( function() CrMdl( model1,pl.AAct_Tmdl1,pl ) end )
-						end
-						if model2 and IsValid(model2) then
-							CrMdl( model2,pl.AAct_Tmdl2,pl )
-							render.RenderFlashlights( function() CrMdl( model2,pl.AAct_Tmdl2,pl ) end )
-						end
-						if model3 and IsValid(model3) then
-							CrMdl( model3,pl.AAct_Tmdl3,pl )
-							render.RenderFlashlights( function() CrMdl( model3,pl.AAct_Tmdl3,pl ) end )
-						end
-						if model4 and IsValid(model4) then
-							CrMdl( model4,pl.AAct_Tmdl4,pl )
-							render.RenderFlashlights( function() CrMdl( model4,pl.AAct_Tmdl4,pl ) end )
-						end
-					else
-						pl.AAct_rTimTmdls = CurTime() + 0.5
-						if model1 and IsValid(model1) then CrMdl( model1,pl.AAct_Tmdl1,pl ) end
-						if model2 and IsValid(model2) then CrMdl( model2,pl.AAct_Tmdl2,pl ) end
-						if model3 and IsValid(model3) then CrMdl( model3,pl.AAct_Tmdl3,pl ) end
-						if model4 and IsValid(model4) then CrMdl( model4,pl.AAct_Tmdl4,pl ) end
-					end
+					if not iredr then pl.AAct_rTimTmdls = CurTime() + 0.5 end
+					drawProp(model1, pl.AAct_Tmdl1, pl, iredr)
+					drawProp(model2, pl.AAct_Tmdl2, pl, iredr)
+					drawProp(model3, pl.AAct_Tmdl3, pl, iredr)
+					drawProp(model4, pl.AAct_Tmdl4, pl, iredr)
 				end
 				local scripts = iredr and A_AM.ActMod.AdScrptPDraw
 				if istable(scripts) and next(scripts) then
@@ -970,7 +976,9 @@ function A_AM.ActMod:Setuphook()
 				seq, seqid = state.name, state.seq
 			else
 				seq = ply:A_ActMod_GetActDir()
-				seqid = ply:LookupSequence(seq or "")
+				local current = SERVER and ply.ActModClock
+				seqid = current and current.name == seq and current.model == ply:GetModel()
+					and current.seq or ply:LookupSequence(seq or "")
 			end
 			if not seqid or seqid < 0 then return end
 			local rate = state and state.rate or ply:A_ActMod_RateAct()
@@ -1343,16 +1351,13 @@ if SERVER then
 			end
 		end
 	end
-	function A_AM.ActMod:AGDataKeys( ply,button,DKey )
-		if ply and IsValid(ply) and ply:IsPlayer() and not ply:IsBot() then
-			local GIDPly = string.format("%s|#|%s",ply:Nick(),ply:SteamID64())
-			if button and DKey and A_AM.ActMod.ATabKaysForSV and A_AM.ActMod.ATabKaysForSV[GIDPly] then
-				if A_AM.ActMod.ATabKaysForSV[GIDPly][button] == DKey then
-					return true
-				end
-			end
-		end
-		return false
+	function A_AM.ActMod:BoundAction(ply,button)
+		if not self.ATabKaysForSV or not IsValid(ply) or not ply:IsPlayer() or ply:IsBot() then return end
+		local keys = self.ATabKaysForSV[ply:Nick() .. '|#|' .. ply:SteamID64()]
+		return keys and keys[button]
+	end
+	function A_AM.ActMod:AGDataKeys(ply,button,DKey)
+		return DKey ~= nil and self:BoundAction(ply,button) == DKey
 	end
 
 elseif CLIENT then
