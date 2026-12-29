@@ -1,6 +1,7 @@
 -- Server owns movement. A formation is captured once per dance. Navigating
 -- partners share one distance-sampled trail so turns don't cut across a queue.
 local GAP, SAMPLE = 52, 8
+local MAX_TURN_RATE = 135 -- degrees per second
 local followers, groups = {}, {}
 local step = Vector(0, 0, 18)
 local mins, maxs = Vector(-13, -13, 0), Vector(13, 13, 52)
@@ -8,15 +9,41 @@ local pathBudget
 
 local function stop(bot)
     bot.MotionLeader = nil
+    bot.DanceHeading = nil
+    bot.DanceTurnRate = nil
     bot.Waypoints = nil
     bot.NextRoute = nil
     if bot:GetExactActive() then bot:SetExactActive(false) end
+end
+
+-- Ease into and out of a turn, taking the short arc across +/-180 degrees.
+local function turn(bot, heading, dt)
+    if heading then bot.DanceHeading = heading end
+    if not bot.DanceHeading then return end
+    local yaw = bot:GetAngles().y
+    local errorAngle = math.AngleDifference(bot.DanceHeading, yaw)
+    local targetRate = math.Clamp(errorAngle * 6, -MAX_TURN_RATE, MAX_TURN_RATE)
+    local rate = bot.DanceTurnRate or 0
+    rate = rate + (targetRate - rate) * (1 - math.exp(-15 * dt))
+    local change = rate * dt
+    if math.abs(errorAngle) < 0.02 or (change * errorAngle > 0 and math.abs(change) >= math.abs(errorAngle)) then
+        change, rate = errorAngle, 0
+    end
+    bot.DanceTurnRate = rate
+    if change ~= 0 then bot:SetAngles(Angle(0, yaw + change, 0)) end
 end
 
 function ENT:UpdateFollowing()
     stop(self)
     followers[self] = self:GetFollowDance() or nil
 end
+
+-- A Lua refresh replaces the tick hook while the placed entities survive.
+hook.Add("OnReloaded", "ActModPlus.DancePartner.RestoreFollow", function()
+    for _, bot in ipairs(ents.FindByClass(DancePartner.EntityClass)) do
+        if bot:GetFollowDance() and not followers[bot] then bot:UpdateFollowing() end
+    end
+end)
 
 -- Keep the search local: the engine's global nav open list may be in use by
 -- unrelated NPCs. Only search when the straight walk to a trail point is blocked.
@@ -114,7 +141,8 @@ local function walk(group, pos, delta)
     end
 end
 
-local function advance(group, bot, goal, cursor, index, now, dt)
+local function advance(group, bot, goal, cursor, index, now)
+    if group.stride <= 0 then return end
     local pos = bot:GetPos()
     if pos:DistToSqr(goal) < 0.05 * 0.05 then return end
     local delta = waypoint(group, bot, pos, goal, cursor, now) - pos
@@ -123,25 +151,21 @@ local function advance(group, bot, goal, cursor, index, now, dt)
     if distance < 0.05 then return end
 
     local direction = delta / distance
-    local speed = math.min(320, group.speed + math.min(distance * 3, 125))
-    local stride = math.min(distance, speed * dt)
+    local stride = math.min(distance, group.stride)
     -- Give the dancers nearer the front priority in narrow passages.
     for i = 0, index - 1 do
         local ahead = i == 0 and group.leader or group.bots[i]
         local gap = ahead:GetPos() - pos
         if math.abs(gap.z) < 60 then
             gap.z = 0
-            local along = gap:Dot(direction)
-            if along > 0 and gap:LengthSqr() - along * along < 32 * 32 then
-                if along < 34 + stride then
-                    -- Queue behind a moving predecessor, but steer around a
-                    -- stationary one when approaching from the wrong side.
-                    if distance < GAP then return end
-                    local side = Vector(-direction.y, direction.x, 0)
-                    if side:Dot(gap) > 0 then side = -side end
-                    if not clear(group, pos, pos + side * 24) then return end
-                    direction = side
-                end
+            -- Check separation after the proposed step. A rectangular stop
+            -- zone makes every follower pause unnecessarily on a 90° turn.
+            if gap:Dot(direction) > 0 and (gap - direction * stride):LengthSqr() < 34 * 34 then
+                if distance < GAP then return end
+                local side = Vector(-direction.y, direction.x, 0)
+                if side:Dot(gap) > 0 then side = -side end
+                if not clear(group, pos, pos + side * 24) then return end
+                direction = side
             end
         end
     end
@@ -160,8 +184,7 @@ local function advance(group, bot, goal, cursor, index, now, dt)
     end
     if not dest then return end
     bot:SetPos(dest)
-    local yaw = math.ApproachAngle(bot:GetAngles().y, direction:Angle().y, 360 * dt)
-    bot:SetAngles(Angle(0, yaw, 0))
+    return (dest - pos):Angle().y
 end
 
 local function updateGroup(group, now, dt)
@@ -170,9 +193,13 @@ local function updateGroup(group, now, dt)
     if not trail[1] or pos:DistToSqr(trail[#trail]) > 512 * 512 then
         trail = {pos}
         group.trail = trail
+        group.lastPos = pos
         group.initialForward = Angle(0, leader:EyeAngles().y, 0):Forward()
     end
-    group.speed = leader:GetVelocity():Length2D()
+    -- Never bank unused movement or sprint to close a gap. Respect both
+    -- ActMod's current pace and the distance actually covered against walls.
+    group.stride = math.min(leader:GetVelocity():Length2D() * dt, (pos - group.lastPos):Length2D())
+    group.lastPos = pos
     if pos:DistToSqr(trail[#trail]) >= SAMPLE * SAMPLE then trail[#trail + 1] = pos end
     local cursor, head, remaining = #trail, pos, 0
     for i, bot in ipairs(bots) do
@@ -191,7 +218,8 @@ local function updateGroup(group, now, dt)
             local wall = trace(group, head + step, goal + step)
             if wall.Hit then goal = wall.HitPos - step end
         end
-        advance(group, bot, goal, cursor, i, now, dt)
+        local heading = advance(group, bot, goal, cursor, i, now)
+        turn(bot, heading, dt)
     end
     if cursor > 48 then
         local recent = {}
@@ -200,18 +228,15 @@ local function updateGroup(group, now, dt)
     end
 end
 
-local function exact(bot, leader)
+local function exact(bot, leader, dt)
+    local yaw = leader:EyeAngles().y
     if not bot:GetExactActive() then
-        local yaw = leader:EyeAngles().y
-        local offset = bot:GetPos() - leader:GetPos()
-        offset:Rotate(Angle(0, -yaw, 0))
-        bot:SetFormationOffset(offset)
+        bot:SetFormationOffset(bot:GetPos() - leader:GetPos())
         bot:SetFormationYaw(math.AngleDifference(bot:GetAngles().y, yaw))
         bot:SetExactActive(true)
     end
-    local pos, ang = bot:FormationPose(leader)
-    bot:SetPos(pos)
-    bot:SetAngles(ang)
+    bot:SetPos(bot:FormationPosition(leader))
+    turn(bot, yaw + bot:GetFormationYaw(), dt)
 end
 
 hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
@@ -240,7 +265,7 @@ hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
                         end
                     end
                 end
-                if not bot:GetUseNavigation() then exact(bot, leader) end
+                if not bot:GetUseNavigation() then exact(bot, leader, dt) end
             end
         end
     end

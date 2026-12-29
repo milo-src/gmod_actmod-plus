@@ -314,17 +314,15 @@ function ENT:Draw(flags)
     -- Eliminate the interpolation delay between the predicted player and a
     -- server entity in exact mode. The server still owns the collision box.
     if self:GetExactActive() and IsValid(self.MirrorLeader) then
-        local pos, ang = self:FormationPose(self.MirrorLeader)
+        local pos = self:FormationPosition(self.MirrorLeader)
         self.DanceRenderPos = pos
         self:SetRenderOrigin(pos)
-        self:SetRenderAngles(ang)
         self:InvalidateBoneCache()
     end
     self:DrawModel(flags)
     if self.LastPropDance then self:DrawActModProps() end
     if self.DanceRenderPos then
         self:SetRenderOrigin()
-        self:SetRenderAngles()
         self.DanceRenderPos = nil
     end
 end

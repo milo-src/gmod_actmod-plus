@@ -17,9 +17,8 @@ function ENT:SetupDataTables()
     self:NetworkVar("Float", 0, "FormationYaw")
 end
 
-function ENT:FormationPose(leader)
-    local yaw = leader:EyeAngles().y
-    local offset = self:GetFormationOffset() * 1
-    offset:Rotate(Angle(0, yaw, 0))
-    return leader:GetPos() + offset, Angle(0, yaw + self:GetFormationYaw(), 0)
+function ENT:FormationPosition(leader)
+    -- A world-space offset gives every dancer the same translation even
+    -- when the leader turns in place far away from the back row.
+    return leader:GetPos() + self:GetFormationOffset()
 end
