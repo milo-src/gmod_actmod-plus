@@ -1,0 +1,2 @@
+# Keep original line endings and binary assets intact.
+/addons/** -text

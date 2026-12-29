@@ -1,0 +1,70 @@
+AddCSLuaFile("shared.lua")
+AddCSLuaFile("cl_init.lua")
+include("shared.lua")
+
+function ENT:Initialize()
+    self:SetModel(DancePartner.DefaultModel)
+
+    self:PhysicsInit(SOLID_VPHYSICS)
+    self:SetMoveType(MOVETYPE_NONE)
+    self:SetSolid(SOLID_BBOX)
+    self:SetUseType(SIMPLE_USE)
+    self:SetCollisionGroup(COLLISION_GROUP_WEAPON)
+
+    local phys = self:GetPhysicsObject()
+    if IsValid(phys) then
+        phys:EnableMotion(false)
+        phys:Wake()
+    end
+
+end
+
+-- Called by the toolgun. Keeping all validation on the server prevents clients
+-- from forcing arbitrary invalid models onto entities owned by other players.
+function ENT:ApplySettings(ply, model, yaw)
+    if not IsValid(ply) then return false, "invalid player" end
+
+    model = string.Trim(model or "")
+    yaw = math.NormalizeAngle(tonumber(yaw) or 0)
+
+    if model == "" then model = DancePartner.DefaultModel end
+
+    if not util.IsValidModel(model) then
+        return false, "invalid model"
+    end
+
+    -- The normal sandbox tool restriction: non-admins may only edit their own
+    -- partner, while admins can prepare stage characters for everyone.
+    local owner = self:GetCreator()
+    if IsValid(owner) and owner ~= ply and not ply:IsAdmin() then
+        return false, "not owner"
+    end
+
+    self:SetModel(model)
+    self:SetAngles(Angle(0, yaw, 0))
+
+    return true
+end
+
+function ENT:Use(activator)
+    if not IsValid(activator) or not activator:IsPlayer() then return end
+    if (self.NextUse or 0) > CurTime() then return end
+    self.NextUse = CurTime() + 0.35
+
+    -- One interaction controls the whole troupe. This makes it possible to
+    -- start a synchronized dance with any number of placed partners at once.
+    local unlink = activator:KeyDown(IN_WALK)
+    local count = 0
+    for _, partner in ipairs(ents.FindByClass(DancePartner.EntityClass)) do
+        if IsValid(partner) then
+            partner:SetDanceLeader(unlink and NULL or activator)
+            count = count + 1
+        end
+    end
+
+    if unlink then
+        activator:ChatPrint("Dance Partner: синхронизация отключена у всех персонажей (" .. count .. ").")
+    else
+        activator:ChatPrint("Dance Partner: все персонажи синхронизированы с вами (" .. count .. "). Используйте танец ActMod.")
+    end
+end
