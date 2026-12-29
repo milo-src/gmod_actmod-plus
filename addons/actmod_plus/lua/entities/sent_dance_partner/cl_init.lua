@@ -31,13 +31,28 @@ local function leaderPose(leader)
     end
 
     local seq = leader:GetSequence()
-    pose.name = readSequence(leader, seq)
-    local state = leader.ActModClock
-    if state and state.seq == seq and A_AM and A_AM.ActMod and A_AM.ActMod.DanceClock then
-        -- Partner Think can run before the leader's first draw after re-entry.
-        pose.cycle, pose.rate = A_AM.ActMod.DanceClock.Phase(state, CurTime()), state.rate
+    pose.active = leader:GetNWBool("A_AM.ActMod.IsAct", false)
+    pose.start = pose.active and leader:GetNWString("A_ActMod.OneStart1", "") or nil
+    local state = pose.active and leader.ActModClock
+    local clock = A_AM and A_AM.ActMod and A_AM.ActMod.DanceClock
+    -- The engine can still report the previous sequence on the first frame
+    -- of a transition. Read both the sequence and the cycle from one snapshot.
+    pose.clock = nil
+    if state and clock and (not state.start or state.start == pose.start)
+        and (not state.model or state.model == leader:GetModel())
+        and not (leader.ActMod_OPT_VR and leader.ActMod_OPT_VR.NoAni) then
+        pose.clock = state
+        pose.name = state.name or readSequence(leader, state.seq)
+        pose.cycle, pose.rate = clock.Phase(state, CurTime()), state.rate
+        pose.lastDanceSeq = state.seq
     else
-        pose.cycle, pose.rate = leader:GetCycle(), leader:GetPlaybackRate()
+        if not pose.active and pose.lastDanceSeq ~= seq then pose.lastDanceSeq = nil end
+        if not pose.active and pose.lastDanceSeq == seq then
+            pose.name, pose.cycle, pose.rate = nil, 0, 0
+        else
+            pose.name = readSequence(leader, seq)
+            pose.cycle, pose.rate = leader:GetCycle(), leader:GetPlaybackRate()
+        end
     end
     for slot = GESTURE_SLOT_ATTACK_AND_RELOAD, GESTURE_SLOT_CUSTOM do
         local layer = pose[slot]
@@ -48,11 +63,9 @@ local function leaderPose(leader)
         end
     end
 
-    pose.active = leader:GetNWBool("A_AM.ActMod.IsAct", false)
     if pose.active then
         pose.dance = leader:GetNWString("A_ActMod.TmpDir", "")
         if pose.dance == "" then pose.dance = leader:GetNWString("A_ActMod.Dir", "") end
-        pose.start = leader:GetNWString("A_ActMod.OneStart1", "")
         pose.hasProps = false
         for slot = 1, 4 do
             if readProp(pose.props[slot], leader, slot) then pose.hasProps = true end
@@ -92,13 +105,14 @@ function ENT:ResetMirror()
     self:SetPlaybackRate(0)
 end
 
-function ENT:MirrorLeaderAnimation(leader, pose)
+function ENT:MirrorLeaderAnimation(leader, pose, rendering)
     pose = pose or leaderPose(leader)
     local target = matchSequence(self, pose.name)
     local sequence = target or self.IdleSequence
     if self:GetSequence() ~= sequence then self:SetSequence(sequence) end
     self:SetCycle(target and pose.cycle or 0)
-    self:SetPlaybackRate(target and pose.rate or 0)
+    -- A render-sampled cycle must not also advance during engine simulation.
+    self:SetPlaybackRate(target and not (rendering and pose.clock) and pose.rate or 0)
 
     -- Only read active player gesture slots. Sequence IDs differ between models.
     for slot = GESTURE_SLOT_ATTACK_AND_RELOAD, GESTURE_SLOT_CUSTOM do
@@ -154,7 +168,7 @@ local function syncProp(partner, state, slot)
 
     if not IsValid(copy) or copy.SourceProp ~= source or copy:GetModel() ~= path then
         removeProp(partner, slot)
-        copy = ClientsideModel(path, RENDERGROUP_BOTH)
+        copy = ClientsideModel(path, RENDERGROUP_OTHER)
         if not IsValid(copy) then return end
         copy:SetNoDraw(true)
         copy.SourceProp = source
@@ -375,18 +389,9 @@ function ENT:DrawActModProps()
     end
 end
 
-function ENT:Think()
+function ENT:UpdateDancePose(rendering)
     local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
-    local delay, solo = 0, nil
-    if studio and studio.Interval then
-        if self:IsDormant() then
-            if self.LastPropDance then self:ClearActModProps() end
-            self:SetNextClientThink(CurTime()+0.3)
-            return true
-        end
-        delay = studio.Interval(self)
-        solo = self:GetNWString('AMPDance','')
-    end
+    local solo = studio and studio.Partner and self:GetNWString('AMPDance','') or nil
     local leader = self:GetDanceLeader()
     if not IsValid(leader) or not leader:IsPlayer() or not leader:Alive() or leader:IsDormant() then
         leader = nil
@@ -401,7 +406,7 @@ function ENT:Think()
     local pose
     if leader then
         pose = leaderPose(leader)
-        self:MirrorLeaderAnimation(leader, pose)
+        self:MirrorLeaderAnimation(leader, pose, rendering)
         if pose.active then
             self:SyncActModProps(leader, pose)
         elseif self.LastPropDance then
@@ -410,22 +415,38 @@ function ENT:Think()
     end
 
     if studio and studio.Partner then studio.Partner(self,leader,pose) end
-    self:SetNextClientThink(CurTime()+delay)
+end
+
+function ENT:Think()
+    -- Draw owns visible poses. A slow cleanup pass must never cap animation FPS.
+    if self:IsDormant() then
+        if self.LastPropDance then self:ClearActModProps() end
+        self.MirrorSequences, self.AMPLastDraw = nil, nil
+    elseif not self.AMPLastDraw or RealTime() - self.AMPLastDraw > 0.35 then
+        self:UpdateDancePose(false)
+    end
+    self:SetNextClientThink(CurTime() + 0.2)
     return true
 end
 
 function ENT:Draw(flags)
+    local frame = FrameNumber()
+    local refresh = self.AMPDrawFrame ~= frame
+    if refresh then
+        self.AMPDrawFrame = frame
+        self.AMPLastDraw = RealTime()
+        self:UpdateDancePose(true)
+    end
     -- Eliminate the interpolation delay between the predicted player and a
     -- server entity in exact mode. The server still owns the collision box.
     if self:GetExactActive() and IsValid(self.MirrorLeader) then
         local pos = self:FormationPosition(self.MirrorLeader)
         self.DanceRenderPos = pos
         self:SetRenderOrigin(pos)
-        self:InvalidateBoneCache()
     end
+    if refresh or self.DanceRenderPos then self:InvalidateBoneCache() end
     local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
     if studio and studio.DrawPartner then
-        self.AMPLastDraw = RealTime()
         studio.DrawPartner(self,flags)
     else
         self:DrawModel(flags)

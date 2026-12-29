@@ -974,8 +974,10 @@ function A_AM.ActMod:Setuphook()
 			end
 			if not seqid or seqid < 0 then return end
 			local rate = state and state.rate or ply:A_ActMod_RateAct()
-			if SERVER then state = clock.Track(ply, seq, seqid, rate) end
-			clock.Apply(ply, state)
+			if SERVER then
+				state = clock.Track(ply, seq, seqid, rate)
+				clock.Apply(ply, state)
+			end
 			ply:SetPlaybackRate(state and state.rate or rate)
 			if CLIENT then A_AM.ActMod:AA_RunCyc(ply) end
 			return -1, seqid or nil

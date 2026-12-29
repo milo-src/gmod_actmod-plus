@@ -765,7 +765,7 @@ function A_AM.ActMod:CBoneAniDistance( ply ,saq_,SCycle ,naP_1,naP_2 ,tuTab ,Aut
 		entity_1 = ents.Create("base_anim")
 		entity_1:SetModel(aamdl)
 	else
-		entity_1 = ClientsideModel(aamdl, RENDERGROUP_BOTH)
+		entity_1 = ClientsideModel(aamdl, RENDERGROUP_OTHER)
 	end
 	if IsValid(entity_1) then
 		entity_1:DrawShadow( false ) entity_1:SetNoDraw( true )
@@ -774,7 +774,7 @@ function A_AM.ActMod:CBoneAniDistance( ply ,saq_,SCycle ,naP_1,naP_2 ,tuTab ,Aut
 			entity_1:SetColor(Color(0, 0, 0, 1)) entity_1:SetRenderMode(RENDERMODE_TRANSALPHA) entity_1:SetMaterial("Models/effects/vol_light001")
 		end
 		if timer.Exists( aID ) then timer.Remove( aID ) end
-		timer.Create(aID,0.1,1,function() if IsValid( ply ) then if IsValid( entity_1 ) then entity_1:Remove() end end end)
+		timer.Create(aID,0.1,1,function() if IsValid( entity_1 ) then entity_1:Remove() end end)
 		entity_1:SetCycle( SCycle ) entity_1:SetPlaybackRate( 0 )
 		local seq0_1 = entity_1:LookupSequence( "reference" )
 		local seq1_1 = entity_1:LookupSequence( saq_ or "nil_" )
@@ -879,8 +879,8 @@ function A_AM.ActMod:C2BoneAniDistance( ply,pl2 ,pos1,ang1,pos2,ang2 ,saq_,saq_2
 		entity_2 = ents.Create("base_anim")
 		entity_2:SetModel( aamdl2 )
 	else
-		entity_1 = ClientsideModel(aamdl, RENDERGROUP_BOTH)
-		entity_2 = ClientsideModel(aamdl2, RENDERGROUP_BOTH)
+		entity_1 = ClientsideModel(aamdl, tshowFix and RENDERGROUP_BOTH or RENDERGROUP_OTHER)
+		entity_2 = ClientsideModel(aamdl2, tshowFix and RENDERGROUP_BOTH or RENDERGROUP_OTHER)
 	end
 	if IsValid(entity_1) and IsValid(entity_2) then
 		if Sc1 then entity_1:SetModelScale( Sc1 ) end if Sc2 then entity_2:SetModelScale( Sc2 ) end
@@ -889,11 +889,10 @@ function A_AM.ActMod:C2BoneAniDistance( ply,pl2 ,pos1,ang1,pos2,ang2 ,saq_,saq_2
 			A_AM.ActMod.GRTSYS.TMDL[aID .."|2"] = entity_2
 		end
 		if timer.Exists( aID ) then timer.Remove( aID ) end
-		timer.Create(aID ,((tshowFix and (callback and math.max(tshowFix,0.25) or not callback and tshowFix) or callback and 0.25) or 0.1),1,function() if IsValid( ply ) then
+		timer.Create(aID ,((tshowFix and (callback and math.max(tshowFix,0.25) or not callback and tshowFix) or callback and 0.25) or 0.1),1,function()
 			if IsValid( entity_1 ) then entity_1:Remove() end
 			if IsValid( entity_2 ) then entity_2:Remove() end
-			if timer.Exists( aID ) then timer.Remove( aID ) end
-		end end)
+		end)
 		if pos1 and isvector(pos1) then entity_1:SetPos(pos1) end if ang1 and isangle(ang1) then entity_1:SetAngles(ang1) end
 		if pos2 and isvector(pos2) then entity_2:SetPos(pos2) end if ang2 and isangle(ang2) then entity_2:SetAngles(ang2) end
 		if tshowFix then
@@ -984,8 +983,8 @@ function A_AM.ActMod:C2BoneAniDistanceFunct( ply,pl2 ,pos1,ang1,pos2,ang2 ,callb
 		entity_2 = ents.Create("base_anim")
 		entity_2:SetModel( aamdl2 )
 	else
-		entity_1 = ClientsideModel(aamdl, RENDERGROUP_BOTH)
-		entity_2 = ClientsideModel(aamdl2, RENDERGROUP_BOTH)
+		entity_1 = ClientsideModel(aamdl, tshowFix and RENDERGROUP_BOTH or RENDERGROUP_OTHER)
+		entity_2 = ClientsideModel(aamdl2, tshowFix and RENDERGROUP_BOTH or RENDERGROUP_OTHER)
 	end
 	if IsValid(entity_1) and IsValid(entity_2) then
 		if CLIENT then
@@ -1036,8 +1035,8 @@ function A_AM.ActMod:HMd( ply,mDl ,saq_1,saq_2,SCycle ,naP_1,naP_2 ,Sc1,Sc2 ,Aut
 		entity_2 = ents.Create("base_anim")
 		entity_2:SetModel(mDl)
 	else
-		entity_1 = ClientsideModel(aamdl, RENDERGROUP_BOTH)
-		entity_2 = ClientsideModel(mDl, RENDERGROUP_BOTH)
+		entity_1 = ClientsideModel(aamdl, RENDERGROUP_OTHER)
+		entity_2 = ClientsideModel(mDl, RENDERGROUP_OTHER)
 	end
 	local aID = string.format("saMdl_%s_r%s|%s_c%s",ply:EntIndex(),math.Rand(-10,10),math.Rand(1,10),CurTime())
 	if timer.Exists( aID ) then timer.Remove( aID ) end
@@ -1105,26 +1104,26 @@ function A_AM.ActMod:HMd( ply,mDl ,saq_1,saq_2,SCycle ,naP_1,naP_2 ,Sc1,Sc2 ,Aut
 	return {0}
 end
 
+-- HMX measures a fresh, unscaled reference skeleton. Identical player
+-- models, cameras and hand props can reuse the numbers, never the entity.
+local referenceSizes = {}
 function A_AM.ActMod:HMX( ply ,Autclmdl )
 	local cFoot,cFoot0,cHand,cNeck,jHand,jHN,jHF1,jHF1_F0,j_,j0,j1,jHead,jOBMax,FtUArm,UHand,NiFarm,Hand_R_L = 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 	local entity
 	local aamdl = ply:GetModel()
+	if CLIENT and referenceSizes[aamdl] then return referenceSizes[aamdl] end
 	local aID = string.format("saMdl_%s_r%s|%s_c%s",ply:EntIndex(),math.Rand(-10,10),math.Rand(1,10),CurTime())
 	if SERVER then
 		if not Autclmdl and IsValid(ply) and ply:IsPlayer() and ply.aenforce_model then aamdl = ply.aenforce_model end
 		entity = ents.Create("base_anim")
 		entity:SetModel(aamdl)
 	else
-		entity = ClientsideModel(aamdl, RENDERGROUP_BOTH)
+		entity = ClientsideModel(aamdl, RENDERGROUP_OTHER)
 	end
 	if IsValid(entity) then
 		entity:DrawShadow( false ) entity:SetNoDraw( true )
-		if CLIENT then
-			A_AM.ActMod.GRTSYS.TMDL[aID .."|1"] = entity
-			entity:SetColor(Color(0, 0, 0, 1)) entity:SetRenderMode(RENDERMODE_TRANSALPHA) entity:SetMaterial("Models/effects/vol_light001")
-		end
 		if timer.Exists( aID ) then timer.Remove( aID ) end
-		timer.Create(aID,0.1,1,function() if IsValid( ply ) and IsValid( entity ) then entity:Remove() end end)
+		timer.Create(aID,0.1,1,function() if IsValid( entity ) then entity:Remove() end end)
 		entity:SetCycle( 1 ) entity:SetPlaybackRate( 0 )
 		local seq0 = entity:LookupSequence( "reference" )
 		local seq1 = entity:LookupSequence( "amod_fortniteidle" )
@@ -1132,6 +1131,7 @@ function A_AM.ActMod:HMX( ply ,Autclmdl )
 		if seq1 <= 0 then seq = seq0 end
 		entity:ResetSequence(seq)
 		entity:SetCycle( 1 ) entity:SetPlaybackRate( 0 )
+		if CLIENT then entity:SetupBones() end
 		if entity and IsValid(entity) then
 			jOBMax = entity:OBBMaxs().z
 			if jOBMax == 0 then
@@ -1208,7 +1208,7 @@ function A_AM.ActMod:HMX( ply ,Autclmdl )
 	end
 	if IsValid( entity ) then entity:Remove() end
 	if timer.Exists( aID ) then timer.Remove( aID ) end
-	return {
+	local sizes = {
 		[1] = cFoot
 		,[2] = cHand
 		,[3] = cNeck
@@ -1227,6 +1227,8 @@ function A_AM.ActMod:HMX( ply ,Autclmdl )
 		,[16] = NiFarm
 		,[17] = Hand_R_L
 	}
+	if CLIENT and cNeck > 0 and jOBMax > 0 and cHand > 0 then referenceSizes[aamdl] = sizes end
+	return sizes
 end
 
 

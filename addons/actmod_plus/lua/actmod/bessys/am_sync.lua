@@ -22,12 +22,13 @@ end
 function Clock.Apply(ply, state)
     if not state or ply:GetSequence() ~= state.seq then return end
     local target = Clock.Phase(state, CurTime())
-    -- Ignore sub-frame differences, but correct the first frame after a seek,
-    -- a stalled client, or a return to the potentially visible set.
     local drift = math.abs(ply:GetCycle() - target) * state.duration
     if CLIENT then state.drift = drift end
-    if drift > (state.manual and 0.00001 or 0.008) then
+    -- Client writes run only immediately before drawing. The old 8 ms
+    -- threshold could skip entire frames and then jump two frames at once.
+    if drift > ((CLIENT or state.manual) and 0.00001 or 0.008) then
         ply:SetCycle(target)
+        if CLIENT and ply.InvalidateBoneCache then ply:InvalidateBoneCache() end
     end
 end
 
@@ -103,7 +104,16 @@ if SERVER then
         local now = CurTime()
         local same = state and state.token == token and state.name == name
         local id = token:match('^([^|]+)')
-        if not source and (not state or state.token ~= token or state.name ~= name) then
+        -- Paired walk/idle clips with the same timing share the intro and
+        -- repeat window. A movement change only replaces the sequence.
+        local variants = A_AM.ActMod.GTabActWlk and A_AM.ActMod.GTabActWlk[id]
+        if not same and not pending and state and state.token == token and variants
+            and math.abs(duration - state.duration) < 0.001
+            and ((variants.walk == name and variants.static == state.name)
+                or (variants.static == name and variants.walk == state.name)) then
+            same = true
+        end
+        if not source and not same then
             source = Clock.Shared(ply, id, name, rate)
         end
         local nextState = pending or {

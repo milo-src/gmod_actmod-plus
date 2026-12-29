@@ -154,8 +154,8 @@ function S.Partner(bot,leader,pose)
         bot:SyncActModProps(bot,{dance=solo,start=start,hasProps=false})
         face(bot,nil)
     elseif pose and pose.active then
-        if lag > 0 and leader.ActModClock then
-            bot:SetCycle(mod.DanceClock.Phase(leader.ActModClock,CurTime()-lag))
+        if lag > 0 and pose.clock then
+            bot:SetCycle(mod.DanceClock.Phase(pose.clock,CurTime()-lag))
         end
         face(bot,leader)
     elseif bot.AMPFace or bot.AMPRig then S.ClearPose(bot) end
@@ -177,11 +177,4 @@ function S.ReflectProp(bot,pos,ang)
     local relative,rot = WorldToLocal(pos,ang,center,axis)
     relative.y, rot.y, rot.r = -relative.y,-rot.y,-rot.r
     return LocalToWorld(relative,rot,center,axis)
-end
-function S.Interval(bot)
-    local far = bot:GetPos():DistToSqr(EyePos())
-    if not bot.AMPLastDraw or RealTime()-bot.AMPLastDraw > 0.4 then return 0.2 end
-    if far > 2200^2 then return 0.1 end
-    if far > 950^2 or options.low then return 1/30 end
-    return 0
 end

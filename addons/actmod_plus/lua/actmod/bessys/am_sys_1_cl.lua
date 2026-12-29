@@ -134,14 +134,13 @@ end
 local function CMl( pl,Tabmd,nn )
 	if table.Count(Tabmd) ~= 0 then
 		local Tmd = table.Copy(Tabmd)
-		local hmax = A_AM.ActMod:HMX( pl )[3]*0.0165
 		if nn and nn > 0 and nn < 5 then
-			if Tmd["NAtosize"] then Tmd["size"] = Tmd["size"]*hmax end
+			if Tmd["NAtosize"] then Tmd["size"] = Tmd["size"] * A_AM.ActMod:HMX(pl)[3] * 0.0165 end
 			if nn == 1 then
 				if pl.AAct_mdl1 and IsValid(pl.AAct_mdl1) then
 				else
 					if pl.AAct_mdl1 then pl.AAct_mdl1:Remove() pl.AAct_mdl1 = nil end
-					pl.AAct_mdl1 = ClientsideModel(Tmd["mdl"], RENDERGROUP_BOTH)
+					pl.AAct_mdl1 = ClientsideModel(Tmd["mdl"], RENDERGROUP_OTHER)
 					if pl.AAct_mdl1 and IsValid(pl.AAct_mdl1) then
 						if Tmd["Mat"] then pl.AAct_mdl1:SetMaterial(Tmd["Mat"]) end
 						if Tmd["Skin"] then pl.AAct_mdl1:SetSkin(Tmd["Skin"]) end
@@ -154,7 +153,7 @@ local function CMl( pl,Tabmd,nn )
 				if pl.AAct_mdl2 and IsValid(pl.AAct_mdl2) then
 				else
 					if pl.AAct_mdl2 then pl.AAct_mdl2:Remove() pl.AAct_mdl2 = nil end
-					pl.AAct_mdl2 = ClientsideModel(Tmd["mdl"], RENDERGROUP_BOTH)
+					pl.AAct_mdl2 = ClientsideModel(Tmd["mdl"], RENDERGROUP_OTHER)
 					if pl.AAct_mdl2 and IsValid(pl.AAct_mdl2) then
 						if Tmd["Mat"] then pl.AAct_mdl2:SetMaterial(Tmd["Mat"]) end
 						if Tmd["Skin"] then pl.AAct_mdl2:SetSkin(Tmd["Skin"]) end
@@ -167,7 +166,7 @@ local function CMl( pl,Tabmd,nn )
 				if pl.AAct_mdl3 and IsValid(pl.AAct_mdl3) then
 				else
 					if pl.AAct_mdl3 then pl.AAct_mdl3:Remove() pl.AAct_mdl3 = nil end
-					pl.AAct_mdl3 = ClientsideModel(Tmd["mdl"], RENDERGROUP_BOTH)
+					pl.AAct_mdl3 = ClientsideModel(Tmd["mdl"], RENDERGROUP_OTHER)
 					if pl.AAct_mdl3 and IsValid(pl.AAct_mdl3) then
 						if Tmd["Mat"] then pl.AAct_mdl3:SetMaterial(Tmd["Mat"]) end
 						if Tmd["Skin"] then pl.AAct_mdl3:SetSkin(Tmd["Skin"]) end
@@ -180,7 +179,7 @@ local function CMl( pl,Tabmd,nn )
 				if pl.AAct_mdl4 and IsValid(pl.AAct_mdl4) then
 				else
 					if pl.AAct_mdl4 then pl.AAct_mdl4:Remove() pl.AAct_mdl4 = nil end
-					pl.AAct_mdl4 = ClientsideModel(Tmd["mdl"], RENDERGROUP_BOTH)
+					pl.AAct_mdl4 = ClientsideModel(Tmd["mdl"], RENDERGROUP_OTHER)
 					if pl.AAct_mdl4 and IsValid(pl.AAct_mdl4) then
 						if Tmd["Mat"] then pl.AAct_mdl4:SetMaterial(Tmd["Mat"]) end
 						if Tmd["Skin"] then pl.AAct_mdl4:SetSkin(Tmd["Skin"]) end
@@ -469,9 +468,7 @@ function A_AM.ActMod:aLLPly(ply)
 			elseif state.pendingStart then
 				state.pendingStart, pl.aaBThinStrt = nil, nil
 			end
-			if clock then
-				if not pl:IsDormant() then self.DanceClock.Apply(pl, clock) end
-			elseif not pl.aaBThinStrt or pl.aaBThinStrt < CurTime() then
+			if not clock and (not pl.aaBThinStrt or pl.aaBThinStrt < CurTime()) then
 				local cycle = pl:GetNWString("A_ActMod.OneStart3", "")
 				if cycle ~= "" and pl.aSysTab.OneStart3_ID ~= cycle then
 					local fields = string.Explode("|", cycle, true)

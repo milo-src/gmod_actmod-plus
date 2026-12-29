@@ -1210,7 +1210,7 @@ local function aPmdl( txt ,aID )
 		if A_AM.ActMod.aPmdl[GiD] then
 			A_AM.ActMod.aPmdl[GiD]:Stop() A_AM.ActMod.aPmdl[GiD] = nil
 		end
-		A_AM.ActMod.aPmdl[GiD] = ClientsideModel(txt, RENDERGROUP_BOTH)
+		A_AM.ActMod.aPmdl[GiD] = ClientsideModel(txt, RENDERGROUP_OTHER)
 		if A_AM.ActMod.aPmdl[GiD] and IsValid(A_AM.ActMod.aPmdl[GiD]) then
 			A_AM.ActMod.aPmdl[GiD]:SetNoDraw( true )
 			A_AM.ActMod.aPmdl[GiD]:Remove()
@@ -1230,7 +1230,10 @@ end
 function A_AM.ActMod:AA_RunCyc( pl )
 	if not pl.aa_aOEffAct and not pl.aa_aOSodAct then return end
 	if pl ~= LocalPlayer() and not LocalPlayer():trueShowMld(pl) then return end
-	local aCt,aCt0,cyc = pl.ActModClock and pl.ActModClock.name or pl:GetNWString("A_ActMod.Dir", "" ),pl:GetNWString("A_ActMod.TmpDir", "" ),pl:GetCycle()
+	local state = pl.ActModClock
+	local aCt = state and state.name or pl:GetNWString("A_ActMod.Dir", "")
+	local aCt0 = pl:GetNWString("A_ActMod.TmpDir", "")
+	local cyc = state and self.DanceClock.Phase(state, CurTime()) or pl:GetCycle()
 	local BastTab = A_AM.ActMod.AdScrpt
 	if istable(BastTab) and BastTab[aCt0] then BastTab[aCt0](pl,cyc,A_AM.ActMod:AA_GetFramCyc( pl,aCt,cyc )) end
 end
@@ -2079,7 +2082,7 @@ function A_AM.ActMod:StartAniAct( ply,TStr,rres,Tab1,Tab2,Strg2,RCoop,JGet,isH )
 				entity_1 = ents.Create("base_anim")
 				if entity_1 and IsValid(entity_1) then entity_1:SetModel(isentity(ply) and ply:GetModel() or tostring(ply)) end
 			else
-				entity_1 = ClientsideModel(isentity(ply) and ply:GetModel() or tostring(ply), RENDERGROUP_BOTH)
+				entity_1 = ClientsideModel(isentity(ply) and ply:GetModel() or tostring(ply), RENDERGROUP_OTHER)
 			end
 			if entity_1 and IsValid(entity_1) then
 				entity_1:DrawShadow( false ) entity_1:SetNoDraw( true )
