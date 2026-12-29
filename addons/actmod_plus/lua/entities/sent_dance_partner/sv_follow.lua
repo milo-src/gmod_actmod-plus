@@ -14,6 +14,8 @@ local function stop(bot)
     bot.Waypoints = nil
     bot.NextRoute = nil
     bot.PartyGoal = nil
+    bot.PartyDetour = nil
+    bot.PartySidestep = nil
     bot.PartyRetarget = nil
     if bot:GetExactActive() then bot:SetExactActive(false) end
 end
@@ -134,16 +136,19 @@ local function waypoint(group, bot, pos, goal, cursor, now)
     return goal
 end
 
-local function walk(group, pos, delta)
-    local dest = pos + delta
-    if not clear(group, pos, dest) then return end
+local function floorAt(group, dest)
     local floor = trace(group, dest + step, dest - Vector(0, 0, 48))
     if floor.Hit and not floor.StartSolid and floor.HitNormal.z >= 0.7 then
         return floor.HitPos
     end
 end
 
-local function advance(group, bot, goal, cursor, index, now)
+local function walk(group, pos, delta)
+    local dest = pos + delta
+    if clear(group, pos, dest) then return floorAt(group, dest) end
+end
+
+local function advance(group, bot, goal, cursor, now)
     if group.stride <= 0 then return end
     local pos = bot:GetPos()
     if pos:DistToSqr(goal) < 0.05 * 0.05 then return end
@@ -154,24 +159,6 @@ local function advance(group, bot, goal, cursor, index, now)
 
     local direction = delta / distance
     local stride = math.min(distance, group.stride)
-    -- Give the dancers nearer the front priority in narrow passages.
-    for i = 0, index - 1 do
-        local ahead = i == 0 and group.leader or group.bots[i]
-        local gap = ahead:GetPos() - pos
-        if math.abs(gap.z) < 60 then
-            gap.z = 0
-            -- Check separation after the proposed step. A rectangular stop
-            -- zone makes every follower pause unnecessarily on a 90° turn.
-            if gap:Dot(direction) > 0 and (gap - direction * stride):LengthSqr() < 34 * 34 then
-                if distance < GAP then return end
-                local side = Vector(-direction.y, direction.x, 0)
-                if side:Dot(gap) > 0 then side = -side end
-                if not clear(group, pos, pos + side * 24) then return end
-                direction = side
-            end
-        end
-    end
-
     local dest = walk(group, pos, direction * stride)
     if not dest then
         -- Also works on maps with no .nav file and around temporary props.
@@ -224,7 +211,7 @@ local function updateGroup(group, now, dt)
             local wall = trace(group, head + step, goal + step)
             if wall.Hit then goal = wall.HitPos - step end
         end
-        local heading = advance(group, bot, goal, cursor, i, now)
+        local heading = advance(group, bot, goal, cursor, now)
         turn(bot, heading, dt)
     end
     if cursor > 48 then
@@ -261,64 +248,79 @@ local function partyGoal(group, pos)
     end
 end
 
+-- Only terrain, solid obstacles and the dance floor boundary affect a step.
+local function partyStep(group, pos, radius, yaw, stride)
+    local dir = Angle(0, yaw, 0):Forward()
+    local offset = dir * stride
+    local dest = pos + offset
+    local ahead = dest + dir * 14
+    if (ahead - group.center):Length2D() > radius then return end
+    if not clear(group, pos, ahead) or not supported(group, dest) or not supported(group, ahead) then return end
+
+    local floor = floorAt(group, dest)
+    if floor and math.abs(floor.z - pos.z) <= 18 then return floor end
+end
+
+local detours = {105, -105, 75, -75, 135, -135, 165, -165, 45, -45, 15, -15}
+local sidesteps = {45, -45, 75, -75, 105, -105, 135, -135, 165, -165, 15, -15}
+
 local function steerParty(group, bot, stride, now, dt)
     local pos = bot:GetPos()
-    if now >= (bot.PartyRetarget or 0) then
-        bot.PartyGoal = partyGoal(group, pos)
-        bot.PartyRetarget = now + (bot.PartyGoal and math.Rand(2.4, 4.8) or 0.5)
+    local goal = bot.PartyGoal
+    if now >= (bot.PartyRetarget or 0) or (goal and (goal - pos):Length2D() < 22) then
+        goal = partyGoal(group, pos)
+        bot.PartyGoal = goal
+        bot.PartyDetour = nil
+        bot.PartySidestep = nil
+        bot.PartyRetarget = now + (goal and math.Rand(2.4, 4.8) or 0.5)
         bot.Waypoints = nil
     end
-    local goal = bot.PartyGoal
-    if not goal then return end
-    if (goal - pos):Length2D() < 15 then
-        bot.PartyRetarget = 0
-        return
-    end
 
-    local delta = waypoint(group, bot, pos, goal, 0, now) - pos
-    delta.z = 0
-    if delta:LengthSqr() < 1 then
-        bot.PartyRetarget = 0
-        return
-    end
-    local desired = delta:GetNormalized()
-    -- Steer softly away from neighbours before the hard spacing limit.
-    for _, other in ipairs(group.ignore) do
-        if other ~= bot then
-            local away = pos - other:GetPos()
-            local distance = away:Length2D()
-            if math.abs(away.z) < 60 and distance > 0 and distance < GAP then
-                away.z = 0
-                desired = desired + away * ((GAP - distance) / (distance * 15))
-            end
+    local yaw = bot:GetAngles().y
+    local heading = bot.PartyDetour or yaw
+    if goal then
+        local delta = waypoint(group, bot, pos, goal, 0, now) - pos
+        if delta:Length2D() > 1 then
+            heading = delta:Angle().y
+        else
+            bot.PartyRetarget = 0
         end
     end
-    local heading = desired:Angle().y
+
+    -- Start turning one turning radius before the boundary. Keep walking
+    -- along the current heading while the body rotates into the new path.
+    if stride > 0 then
+        local radius = math.max(group.radius, (pos - group.center):Length2D())
+        local travelYaw = bot.PartySidestep and heading or yaw
+        local floor = partyStep(group, pos, radius, travelYaw, stride)
+        local avoid = not floor
+        if floor and not bot.PartyDetour then
+            local reach = 14 + math.min(48, stride / (dt * math.rad(MAX_TURN_RATE)))
+            local ahead = floor + bot:GetAngles():Forward() * reach
+            avoid = (ahead - group.center):Length2D() > radius or not clear(group, pos, ahead)
+                or not supported(group, ahead)
+        end
+        if avoid then
+            local sign = math.AngleDifference(heading, travelYaw) < 0 and -1 or 1
+            for _, angle in ipairs(floor and detours or sidesteps) do
+                local candidate = travelYaw + sign * angle
+                local alternate = partyStep(group, pos, radius, candidate, stride)
+                if alternate then
+                    -- Keep a forced sidestep until the body catches up. Trying
+                    -- the old heading every tick can bounce us against a wall.
+                    bot.PartySidestep = not floor
+                    floor = floor or alternate
+                    heading = candidate
+                    bot.PartyDetour = heading
+                    bot.PartyGoal = nil
+                    bot.PartyRetarget = now + 1
+                    break
+                end
+            end
+        end
+        if floor then bot:SetPos(floor) end
+    end
     turn(bot, heading, dt)
-    if stride <= 0 or math.abs(math.AngleDifference(heading, bot:GetAngles().y)) > 60 then return end
-
-    local dir = bot:GetAngles():Forward()
-    local offset = dir * math.min(stride, delta:Length())
-    local dest = pos + offset
-    for _, other in ipairs(group.ignore) do
-        if other ~= bot then
-            local gap = other:GetPos() - pos
-            if math.abs(gap.z) < 60 and gap:Dot(dir) > 0 and (gap - offset):Length2D() < 34 then
-                bot.PartyRetarget = 0
-                return
-            end
-        end
-    end
-    local radius = math.max(group.radius, (pos - group.center):Length2D())
-    if (dest - group.center):Length2D() <= radius and supported(group, dest)
-        and supported(group, dest + dir * 14) then
-        local floor = walk(group, pos, offset)
-        if floor and math.abs(floor.z - pos.z) <= 18 then
-            bot:SetPos(floor)
-            return
-        end
-    end
-    bot.PartyRetarget = 0
 end
 
 local function updateParty(group, now, dt)
@@ -346,6 +348,15 @@ local function exact(bot, leader, dt)
     turn(bot, yaw + bot:GetFormationYaw(), dt)
 end
 
+-- SetPos moves the frozen entities directly. Ignore all Dance Partners in
+-- movement traces too, even across different leaders and movement modes.
+local dancerRevision = 0
+local function dancersChanged(ent)
+    if DancePartner and ent:GetClass() == DancePartner.EntityClass then dancerRevision = dancerRevision + 1 end
+end
+hook.Add("OnEntityCreated", "ActModPlus.DancePartner.TraceFilter", dancersChanged)
+hook.Add("EntityRemoved", "ActModPlus.DancePartner.TraceFilter", dancersChanged)
+
 local function updateGroups(list, now, dt)
     for leader, group in pairs(list) do
         for i = #group.bots, 1, -1 do
@@ -367,8 +378,12 @@ local function updateGroups(list, now, dt)
                     if da == db then return a:EntIndex() < b:EntIndex() end
                     return da < db
                 end)
-                group.ignore = {leader, unpack(group.bots)}
                 group.changed = false
+            end
+            if group.revision ~= dancerRevision then
+                group.ignore = ents.FindByClass(DancePartner.EntityClass)
+                group.ignore[#group.ignore + 1] = leader
+                group.revision = dancerRevision
             end
             if group.party then updateParty(group, now, dt) else updateGroup(group, now, dt) end
         end
