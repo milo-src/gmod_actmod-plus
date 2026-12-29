@@ -54,10 +54,12 @@ local function leaderPose(leader)
             pose.cycle, pose.rate = leader:GetCycle(), leader:GetPlaybackRate()
         end
     end
+    pose.hasLayers = false
     for slot = GESTURE_SLOT_ATTACK_AND_RELOAD, GESTURE_SLOT_CUSTOM do
         local layer = pose[slot]
         layer.weight = leader:IsValidLayer(slot) and leader:GetLayerWeight(slot) or 0
         if layer.weight > 0 then
+            pose.hasLayers = true
             layer.name = readSequence(leader, leader:GetLayerSequence(slot))
             layer.cycle, layer.rate = leader:GetLayerCycle(slot), leader:GetLayerPlaybackRate(slot)
         end
@@ -114,6 +116,8 @@ function ENT:MirrorLeaderAnimation(leader, pose, rendering)
     -- A render-sampled cycle must not also advance during engine simulation.
     self:SetPlaybackRate(target and not (rendering and pose.clock) and pose.rate or 0)
 
+    -- An empty frame still needs to clear gestures from the previous one.
+    if pose.hasLayers == false and not next(self.LastLayerSequences) then return target ~= nil end
     -- Only read active player gesture slots. Sequence IDs differ between models.
     for slot = GESTURE_SLOT_ATTACK_AND_RELOAD, GESTURE_SLOT_CUSTOM do
         local gesture = pose[slot]

@@ -1513,18 +1513,11 @@ end
 
 
 function A_AM.ActMod:GetAniFromOneStart1(ply)
-	local atXt = ply:GetNWString("A_ActMod.OneStart1","")
-	if atXt ~= "" then
-		local TtXt = string.Explode("|", atXt, true)
-		if TtXt and istable(TtXt) and TtXt[1] and TtXt[1] ~= "" and TtXt[2] then
-			return TtXt[1]
-		end
-	end
-	local atXt = ply:GetNWString("A_ActMod.TmpDir","")
-	if atXt ~= "" then
-		return atXt
-	end
-	return ""
+	-- Movement only needs the ID, not the remaining launch parameters.
+	local start = ply:GetNWString('A_ActMod.OneStart1', '')
+	local separator = start:find('|', 1, true)
+	if separator and separator > 1 then return start:sub(1, separator - 1) end
+	return ply:GetNWString('A_ActMod.TmpDir', '')
 end
 
 -- Keep menu previews local. For players the server records every explicit

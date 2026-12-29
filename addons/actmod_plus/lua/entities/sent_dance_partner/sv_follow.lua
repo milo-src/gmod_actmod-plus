@@ -116,14 +116,14 @@ end
 local function waypoint(group, bot, pos, goal, cursor, now)
     if clear(group, pos, goal) then
         bot.Waypoints = nil
-        return goal
+        return goal, goal.z == pos.z
     end
     -- If a late dancer cannot see around the corner, walk to a visible
     -- earlier point on the same trail. This also works without a navmesh.
     for i = cursor, math.max(1, cursor - 32), -2 do
         local point = group.trail[i]
         if pos:DistToSqr(point) > 10 * 10 and clear(group, pos, point) then
-            return point
+            return point, point.z == pos.z
         end
     end
     if pathBudget > 0 and now >= (bot.NextRoute or 0) and navmesh.IsLoaded() then
@@ -148,23 +148,26 @@ local function floorAt(group, dest)
     end
 end
 
-local function walk(group, pos, delta)
+-- A clear horizontal sweep covers any shorter step on the same line.
+-- Still probe the actual footfall on every tick, including near ledges.
+local function walk(group, pos, delta, swept)
     local dest = pos + delta
-    if clear(group, pos, dest) then return floorAt(group, dest) end
+    if swept or clear(group, pos, dest) then return floorAt(group, dest) end
 end
 
 local function advance(group, bot, goal, cursor, now)
     if group.stride <= 0 then return end
     local pos = bot:GetPos()
     if pos:DistToSqr(goal) < 0.05 * 0.05 then return end
-    local delta = waypoint(group, bot, pos, goal, cursor, now) - pos
+    local target, swept = waypoint(group, bot, pos, goal, cursor, now)
+    local delta = target - pos
     delta.z = 0
     local distance = delta:Length()
     if distance < 0.05 then return end
 
     local direction = delta / distance
     local stride = math.min(distance, group.stride)
-    local dest = walk(group, pos, direction * stride)
+    local dest = walk(group, pos, direction * stride, swept)
     if not dest then
         -- Also works on maps with no .nav file and around temporary props.
         local side = Vector(-direction.y, direction.x, 0)
@@ -174,7 +177,7 @@ local function advance(group, bot, goal, cursor, now)
             dest = walk(group, pos, diagonal * stride)
             if dest then break end
             if clear(group, pos, pos + detour * 22) then
-                dest = walk(group, pos, detour * stride)
+                dest = walk(group, pos, detour * stride, stride <= 22)
                 if dest then break end
             end
         end
@@ -261,16 +264,23 @@ local function partyGoal(group, pos)
 end
 
 -- Only terrain, solid obstacles and the dance floor boundary affect a step.
-local function partyStep(group, pos, radius, yaw, stride)
+local function partyStep(group, pos, radius, yaw, stride, lookAhead)
     local dir = Angle(0, yaw, 0):Forward()
     local offset = dir * stride
     local dest = pos + offset
     local ahead = dest + dir * 14
     if (ahead - group.center):Length2D() > radius then return end
-    if not clear(group, pos, ahead) or not supported(group, dest) or not supported(group, ahead) then return end
+    -- Test the full turning distance first. A blocked turn can still
+    -- leave room for the current step, so check the short path then.
+    local farClear
+    if lookAhead then farClear = clear(group, pos, dest + lookAhead) end
+    if not farClear and not clear(group, pos, ahead) then return end
+    if not supported(group, dest) or not supported(group, ahead) then return end
 
     local floor = floorAt(group, dest)
-    if floor and math.abs(floor.z - pos.z) <= 18 then return floor end
+    if not floor or math.abs(floor.z - pos.z) > 18 then return end
+    if floor.z == dest.z then return floor, farClear end
+    return floor
 end
 
 local detours = {105, -105, 75, -75, 135, -135, 165, -165, 45, -45, 15, -15}
@@ -288,7 +298,8 @@ local function steerParty(group, bot, stride, now, dt)
         bot.Waypoints = nil
     end
 
-    local yaw = bot:GetAngles().y
+    local angles = bot:GetAngles()
+    local yaw = angles.y
     local heading = bot.PartyDetour or yaw
     if goal then
         local delta = waypoint(group, bot, pos, goal, 0, now) - pos
@@ -304,13 +315,19 @@ local function steerParty(group, bot, stride, now, dt)
     if stride > 0 then
         local radius = math.max(group.radius, (pos - group.center):Length2D())
         local travelYaw = bot.PartySidestep and heading or yaw
-        local floor = partyStep(group, pos, radius, travelYaw, stride)
-        local avoid = not floor
-        if floor and not bot.PartyDetour then
+        local lookAhead
+        if not bot.PartyDetour then
             local reach = 14 + math.min(48, stride / (dt * math.rad(MAX_TURN_RATE)))
-            local ahead = floor + bot:GetAngles():Forward() * reach
-            avoid = (ahead - group.center):Length2D() > radius or not clear(group, pos, ahead)
-                or not supported(group, ahead)
+            lookAhead = angles:Forward() * reach
+        end
+        local straight = travelYaw == yaw and angles.p == 0
+        local floor, farClear = partyStep(group, pos, radius, travelYaw, stride, straight and lookAhead)
+        local avoid = not floor
+        if floor and lookAhead then
+            local ahead = floor + lookAhead
+            -- A change in elevation or direction requires a separate sweep.
+            if farClear == nil then farClear = clear(group, pos, ahead) end
+            avoid = (ahead - group.center):Length2D() > radius or not farClear or not supported(group, ahead)
         end
         if avoid then
             local sign = math.AngleDifference(heading, travelYaw) < 0 and -1 or 1

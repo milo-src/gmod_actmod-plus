@@ -40,7 +40,10 @@ local function adjust(ent)
     local blend = b.from and math.min((now-b.start)/0.16,1) or 1
     if blend >= 1 then b.from = nil end
     for _, i in ipairs(b.indices) do
-        local m = ent:GetBoneMatrix(i)
+        -- Without blending only the enabled corrections need bone matrices.
+        local needed = options.blend or (b.from and b.from[i])
+            or (options.feet and b.feet[i]) or (options.cloth and b.accessories[i] and b.sway)
+        local m = needed and ent:GetBoneMatrix(i)
         if m then
             local pos, ang = m:GetTranslation(), m:GetAngles()
             local changed
@@ -60,7 +63,12 @@ local function adjust(ent)
                 pos = pos + b.sway
                 changed = true
             end
-            if options.blend then b.previous[i] = {pos=pos-origin,ang=ang} end
+            if options.blend then
+                -- A sequence change hands the previous table to b.from.
+                local sample = b.previous[i] or {}
+                sample.pos, sample.ang = pos-origin, ang
+                b.previous[i] = sample
+            end
             if changed then
                 m:SetTranslation(pos)
                 m:SetAngles(ang)
@@ -111,7 +119,21 @@ hook.Add('PrePlayerDraw','AMP.Pose',function(p)
 end)
 hook.Add('ActMod_RunStopAct_b','AMP.Pose', S.ClearPose)
 
-local function face(bot,p)
+-- Partners using the same player pose share flex reads for this frame.
+-- Different partner models can request different subsets of flex IDs.
+local function flexWeight(p,pose,j)
+    if not p or j < 0 then return 0 end
+    if not pose.flexWeights then
+        pose.flexWeights, pose.flexFrames = {}, {}
+    end
+    if pose.flexFrames[j] ~= pose.frame then
+        pose.flexWeights[j] = p:GetFlexWeight(j) or 0
+        pose.flexFrames[j] = pose.frame
+    end
+    return pose.flexWeights[j]
+end
+
+local function face(bot,p,pose)
     if not options.face or options.low or bot:GetPos():DistToSqr(EyePos()) > 550^2 then
         if bot.AMPFace then S.ClearPose(bot) end
         return
@@ -132,7 +154,7 @@ local function face(bot,p)
     f.next = CurTime()+0.033
     local phase = CurTime() % 3.8
     for i,j in pairs(f.weights) do
-        local weight = p and j >= 0 and p:GetFlexWeight(j) or 0
+        local weight = flexWeight(p,pose,j)
         if i == f.blink then weight = math.max(weight,1-math.abs(phase-0.09)/0.09) end
         bot:SetFlexWeight(i,weight)
     end
@@ -157,7 +179,7 @@ function S.Partner(bot,leader,pose)
         if lag > 0 and pose.clock then
             bot:SetCycle(mod.DanceClock.Phase(pose.clock,CurTime()-lag))
         end
-        face(bot,leader)
+        face(bot,leader,pose)
     elseif bot.AMPFace or bot.AMPRig then S.ClearPose(bot) end
 end
 
