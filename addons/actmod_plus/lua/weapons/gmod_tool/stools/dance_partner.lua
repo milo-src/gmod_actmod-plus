@@ -7,7 +7,8 @@ TOOL.ClientConVar = {
     model = "models/player/kleiner.mdl",
     yaw = "0",
     follow = "0",
-    navigation = "0"
+    navigation = "0",
+    party = "0"
 }
 
 if CLIENT then
@@ -18,7 +19,8 @@ end
 
 local function toolValues(tool)
     return tool:GetClientInfo("model"), tool:GetClientNumber("yaw", 0),
-        tool:GetClientNumber("follow", 0) ~= 0, tool:GetClientNumber("navigation", 0) ~= 0
+        tool:GetClientNumber("follow", 0) ~= 0, tool:GetClientNumber("navigation", 0) ~= 0,
+        tool:GetClientNumber("party", 0) ~= 0
 end
 
 function TOOL:LeftClick(trace)
@@ -26,11 +28,11 @@ function TOOL:LeftClick(trace)
     if not trace.Hit then return false end
 
     local ply = self:GetOwner()
-    local model, yaw, follow, navigation = toolValues(self)
+    local model, yaw, follow, navigation, party = toolValues(self)
     local ent = trace.Entity
 
     if IsValid(ent) and ent:GetClass() == DancePartner.EntityClass then
-        local ok, reason = ent:ApplySettings(ply, model, yaw, follow, navigation)
+        local ok, reason = ent:ApplySettings(ply, model, yaw, follow, navigation, party)
         if not ok then ply:ChatPrint("Dance Partner: нельзя изменить персонажа (" .. reason .. ").") end
         return ok
     end
@@ -49,7 +51,7 @@ function TOOL:LeftClick(trace)
     partner:Spawn()
     partner:Activate()
 
-    local ok, reason = partner:ApplySettings(ply, model, yaw, follow, navigation)
+    local ok, reason = partner:ApplySettings(ply, model, yaw, follow, navigation, party)
     if not ok then
         partner:Remove()
         ply:ChatPrint("Dance Partner: не удалось создать персонажа (" .. reason .. ").")
@@ -71,7 +73,9 @@ function TOOL.BuildCPanel(panel)
     panel:NumSlider("Поворот (yaw)", "dance_partner_yaw", -180, 180, 0)
     panel:CheckBox("Следовать за мной во время танца", "dance_partner_follow")
     panel:CheckBox("Использовать навигацию", "dance_partner_navigation")
-    panel:Help("Без следования партнёр танцует на месте. С навигацией партнёры идут цепочкой по вашему пути. Без неё они точно повторяют перемещения и повороты, сохраняя расстановку и проходя сквозь препятствия.")
+    panel:CheckBox("Вечеринка — танцевать вразнобой", "dance_partner_party")
+    panel:Help("Вечеринка заменяет следование и всегда использует навигацию. Партнёры сами выбирают направление и остаются рядом друг с другом на месте начала танца.")
+    panel:Help("Без вечеринки и следования партнёр танцует на месте. При следовании с навигацией партнёры идут цепочкой. Без навигации они повторяют перемещения, сохраняя расстановку и проходя сквозь препятствия.")
     panel:Help("ЛКМ по существующему партнёру применяет настройки. Для точного повтора расставьте партнёров за собой перед началом танца.")
     panel:Help("Нажмите E на любом партнёре, чтобы подключить всех свободных, затем запустите танец ActMod. Shift+E отключает ваших партнёров.")
 end

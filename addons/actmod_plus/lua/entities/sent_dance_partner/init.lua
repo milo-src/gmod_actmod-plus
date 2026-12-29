@@ -37,7 +37,7 @@ end
 
 -- Called by the toolgun. Keeping all validation on the server prevents clients
 -- from forcing arbitrary invalid models onto entities owned by other players.
-function ENT:ApplySettings(ply, model, yaw, follow, navigation)
+function ENT:ApplySettings(ply, model, yaw, follow, navigation, party)
     if not IsValid(ply) then return false, "invalid player" end
 
     model = string.Trim(model or "")
@@ -58,8 +58,10 @@ function ENT:ApplySettings(ply, model, yaw, follow, navigation)
 
     self:SetModel(model)
     self:SetAngles(Angle(0, yaw, 0))
-    self:SetFollowDance(follow == true)
-    self:SetUseNavigation(navigation == true)
+    -- Party steering is server-only. Clients receive the normal navigated pose.
+    self.PartyMode = party == true
+    self:SetFollowDance(self.PartyMode or follow == true)
+    self:SetUseNavigation(self.PartyMode or navigation == true)
     self:UpdateFollowing()
     if IsValid(self:GetDanceLeader()) then self:PrepareGestureLayers() end
 

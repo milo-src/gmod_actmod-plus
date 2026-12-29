@@ -2,7 +2,7 @@
 -- partners share one distance-sampled trail so turns don't cut across a queue.
 local GAP, SAMPLE = 52, 8
 local MAX_TURN_RATE = 135 -- degrees per second
-local followers, groups = {}, {}
+local followers, groups, parties = {}, {}, {}
 local step = Vector(0, 0, 18)
 local mins, maxs = Vector(-13, -13, 0), Vector(13, 13, 52)
 local pathBudget
@@ -13,6 +13,8 @@ local function stop(bot)
     bot.DanceTurnRate = nil
     bot.Waypoints = nil
     bot.NextRoute = nil
+    bot.PartyGoal = nil
+    bot.PartyRetarget = nil
     if bot:GetExactActive() then bot:SetExactActive(false) end
 end
 
@@ -47,7 +49,7 @@ end)
 
 -- Keep the search local: the engine's global nav open list may be in use by
 -- unrelated NPCs. Only search when the straight walk to a trail point is blocked.
-local function route(start, goal)
+local function route(start, goal, maxDrop)
     local first = navmesh.GetNearestNavArea(start, false, 128, true)
     local last = navmesh.GetNearestNavArea(goal, false, 128, true)
     if not IsValid(first) or not IsValid(last) or first:GetID() == last:GetID() then return end
@@ -79,7 +81,7 @@ local function route(start, goal)
             local nextID = area:GetID()
             if not closed[nextID] and not area:IsBlocked() then
                 local height = current:ComputeAdjacentConnectionHeightChange(area)
-                if height <= 18 and height >= -48 then
+                if height <= 18 and height >= -maxDrop then
                     local center = area:GetCenter()
                     local cost = costs[id] + current:GetCenter():Distance(center)
                     if not costs[nextID] or cost < costs[nextID] then
@@ -120,7 +122,7 @@ local function waypoint(group, bot, pos, goal, cursor, now)
     if pathBudget > 0 and now >= (bot.NextRoute or 0) and navmesh.IsLoaded() then
         pathBudget = pathBudget - 1
         bot.NextRoute = now + 0.8
-        bot.Waypoints = route(pos, goal)
+        bot.Waypoints = route(pos, goal, group.party and 18 or 48)
     end
     local points = bot.Waypoints
     if points then
@@ -187,6 +189,13 @@ local function advance(group, bot, goal, cursor, index, now)
     return (dest - pos):Angle().y
 end
 
+local function movementStride(group, pos, dt)
+    -- Do not bank unused movement or sprint to close a gap.
+    local distance = group.lastPos and (pos - group.lastPos):Length2D() or 0
+    group.lastPos = pos
+    return math.min(group.leader:GetVelocity():Length2D() * dt, distance)
+end
+
 local function updateGroup(group, now, dt)
     local leader, bots, trail = group.leader, group.bots, group.trail
     local pos = leader:GetPos()
@@ -196,10 +205,7 @@ local function updateGroup(group, now, dt)
         group.lastPos = pos
         group.initialForward = Angle(0, leader:EyeAngles().y, 0):Forward()
     end
-    -- Never bank unused movement or sprint to close a gap. Respect both
-    -- ActMod's current pace and the distance actually covered against walls.
-    group.stride = math.min(leader:GetVelocity():Length2D() * dt, (pos - group.lastPos):Length2D())
-    group.lastPos = pos
+    group.stride = movementStride(group, pos, dt)
     if pos:DistToSqr(trail[#trail]) >= SAMPLE * SAMPLE then trail[#trail + 1] = pos end
     local cursor, head, remaining = #trail, pos, 0
     for i, bot in ipairs(bots) do
@@ -228,6 +234,107 @@ local function updateGroup(group, now, dt)
     end
 end
 
+-- A wide hull can still touch an edge when its centre is already over air.
+-- Probe the floor independently at the next footfall and one body radius ahead.
+local function supported(group, pos)
+    local floor = util.TraceLine({
+        start = pos + step, endpos = pos - step,
+        mask = MASK_PLAYERSOLID, filter = group.ignore
+    })
+    if floor.Hit and not floor.StartSolid and floor.HitNormal.z >= 0.7 then
+        return floor.HitPos
+    end
+end
+
+local function partyGoal(group, pos)
+    for _ = 1, 6 do
+        local dir = Angle(0, math.Rand(-180, 180), 0):Forward()
+        local goal = group.center + dir * (group.radius * math.Rand(0.35, 0.92))
+        if navmesh.IsLoaded() then
+            local area = navmesh.GetNearestNavArea(goal, false, 64, true)
+            goal = IsValid(area) and not area:IsBlocked() and area:GetClosestPointOnArea(goal)
+        end
+        if goal and (goal - pos):Length2D() > 42 and (goal - group.center):Length2D() <= group.radius then
+            local floor = supported(group, goal)
+            if floor and clear(group, floor, floor) then return floor end
+        end
+    end
+end
+
+local function steerParty(group, bot, stride, now, dt)
+    local pos = bot:GetPos()
+    if now >= (bot.PartyRetarget or 0) then
+        bot.PartyGoal = partyGoal(group, pos)
+        bot.PartyRetarget = now + (bot.PartyGoal and math.Rand(2.4, 4.8) or 0.5)
+        bot.Waypoints = nil
+    end
+    local goal = bot.PartyGoal
+    if not goal then return end
+    if (goal - pos):Length2D() < 15 then
+        bot.PartyRetarget = 0
+        return
+    end
+
+    local delta = waypoint(group, bot, pos, goal, 0, now) - pos
+    delta.z = 0
+    if delta:LengthSqr() < 1 then
+        bot.PartyRetarget = 0
+        return
+    end
+    local desired = delta:GetNormalized()
+    -- Steer softly away from neighbours before the hard spacing limit.
+    for _, other in ipairs(group.ignore) do
+        if other ~= bot then
+            local away = pos - other:GetPos()
+            local distance = away:Length2D()
+            if math.abs(away.z) < 60 and distance > 0 and distance < GAP then
+                away.z = 0
+                desired = desired + away * ((GAP - distance) / (distance * 15))
+            end
+        end
+    end
+    local heading = desired:Angle().y
+    turn(bot, heading, dt)
+    if stride <= 0 or math.abs(math.AngleDifference(heading, bot:GetAngles().y)) > 60 then return end
+
+    local dir = bot:GetAngles():Forward()
+    local offset = dir * math.min(stride, delta:Length())
+    local dest = pos + offset
+    for _, other in ipairs(group.ignore) do
+        if other ~= bot then
+            local gap = other:GetPos() - pos
+            if math.abs(gap.z) < 60 and gap:Dot(dir) > 0 and (gap - offset):Length2D() < 34 then
+                bot.PartyRetarget = 0
+                return
+            end
+        end
+    end
+    local radius = math.max(group.radius, (pos - group.center):Length2D())
+    if (dest - group.center):Length2D() <= radius and supported(group, dest)
+        and supported(group, dest + dir * 14) then
+        local floor = walk(group, pos, offset)
+        if floor and math.abs(floor.z - pos.z) <= 18 then
+            bot:SetPos(floor)
+            return
+        end
+    end
+    bot.PartyRetarget = 0
+end
+
+local function updateParty(group, now, dt)
+    -- Anchor the floor once per dance. Recentring on every tick lets a crowd drift.
+    if not group.center then
+        local sum = Vector()
+        for _, bot in ipairs(group.bots) do sum = sum + bot:GetPos() end
+        group.center = sum / #group.bots
+    end
+    group.radius = math.Clamp(56 * math.sqrt(#group.bots), 112, 184)
+    local stride = movementStride(group, group.leader:GetPos(), dt)
+    for _, bot in ipairs(group.bots) do
+        steerParty(group, bot, stride, now, dt)
+    end
+end
+
 local function exact(bot, leader, dt)
     local yaw = leader:EyeAngles().y
     if not bot:GetExactActive() then
@@ -239,8 +346,37 @@ local function exact(bot, leader, dt)
     turn(bot, yaw + bot:GetFormationYaw(), dt)
 end
 
+local function updateGroups(list, now, dt)
+    for leader, group in pairs(list) do
+        for i = #group.bots, 1, -1 do
+            local bot = group.bots[i]
+            if not IsValid(bot) or bot.MotionLeader ~= leader or not bot:GetUseNavigation()
+                or (bot.PartyMode == true) ~= group.party then
+                group.members[bot] = nil
+                table.remove(group.bots, i)
+                group.changed = true
+            end
+        end
+        if #group.bots == 0 then
+            list[leader] = nil
+        else
+            if group.changed then
+                local origin = leader:GetPos()
+                table.sort(group.bots, function(a, b)
+                    local da, db = a:GetPos():DistToSqr(origin), b:GetPos():DistToSqr(origin)
+                    if da == db then return a:EntIndex() < b:EntIndex() end
+                    return da < db
+                end)
+                group.ignore = {leader, unpack(group.bots)}
+                group.changed = false
+            end
+            if group.party then updateParty(group, now, dt) else updateGroup(group, now, dt) end
+        end
+    end
+end
+
 hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
-    if not next(followers) and not next(groups) then return end
+    if not next(followers) and not next(groups) and not next(parties) then return end
     local now, dt = CurTime(), engine.TickInterval()
     pathBudget = 2
     for bot in pairs(followers) do
@@ -256,8 +392,11 @@ hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
                     stop(bot)
                     bot.MotionLeader = leader
                     if bot:GetUseNavigation() then
-                        local group = groups[leader] or {leader = leader, bots = {}, trail = {}, members = {}}
-                        groups[leader] = group
+                        local list = bot.PartyMode and parties or groups
+                        local group = list[leader] or {
+                            leader = leader, party = bot.PartyMode == true, bots = {}, trail = {}, members = {}
+                        }
+                        list[leader] = group
                         if not group.members[bot] then
                             group.members[bot] = true
                             group.bots[#group.bots + 1] = bot
@@ -270,29 +409,6 @@ hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
         end
     end
 
-    for leader, group in pairs(groups) do
-        for i = #group.bots, 1, -1 do
-            local bot = group.bots[i]
-            if not IsValid(bot) or bot.MotionLeader ~= leader or not bot:GetUseNavigation() then
-                group.members[bot] = nil
-                table.remove(group.bots, i)
-                group.changed = true
-            end
-        end
-        if #group.bots == 0 then
-            groups[leader] = nil
-        else
-            if group.changed then
-                local origin = leader:GetPos()
-                table.sort(group.bots, function(a, b)
-                    local da, db = a:GetPos():DistToSqr(origin), b:GetPos():DistToSqr(origin)
-                    if da == db then return a:EntIndex() < b:EntIndex() end
-                    return da < db
-                end)
-                group.ignore = {leader, unpack(group.bots)}
-                group.changed = false
-            end
-            updateGroup(group, now, dt)
-        end
-    end
+    updateGroups(groups, now, dt)
+    updateGroups(parties, now, dt)
 end)
