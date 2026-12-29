@@ -161,7 +161,7 @@ local function face(bot,p,pose)
     bot:SetEyeTarget(bot:WorldSpaceCenter()+vector_up*24+bot:GetForward()*100+bot:GetRight()*(math.sin(CurTime())*8))
 end
 
-function S.Partner(bot,leader,pose)
+function S.Partner(bot,leader,pose,rendering)
     local solo = bot.AMPSolo or ''
     local lag = bot:GetNWFloat('AMPDelay',0)
     if solo ~= '' then
@@ -186,12 +186,12 @@ function S.Partner(bot,leader,pose)
         bot:SetCycle((math.max(0,CurTime()-clip.start-lag)*rate/math.max(clip.duration or 0,0.01))%1)
         bot:SetPlaybackRate(0)
         bot:SyncActModProps(bot,clip)
-        face(bot,nil)
+        if rendering ~= false then face(bot,nil) end
     elseif pose and pose.active then
         if lag > 0 and pose.clock then
             bot:SetCycle(mod.DanceClock.Phase(pose.clock,CurTime()-lag))
         end
-        face(bot,leader,pose)
+        if rendering ~= false then face(bot,leader,pose) end
     elseif bot.AMPFace or bot.AMPRig then S.ClearPose(bot) end
 end
 

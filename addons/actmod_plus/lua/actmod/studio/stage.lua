@@ -40,21 +40,23 @@ local function framing(p,center)
         local function extend(e)
             local pos = e:WorldSpaceCenter()
             if pos:DistToSqr(center) < 600^2 then
-                low = Vector(math.min(pos.x,low.x), math.min(pos.y,low.y), math.min(pos.z,low.z))
-                high = Vector(math.max(pos.x,high.x), math.max(pos.y,high.y), math.max(pos.z,high.z))
+                low.x, low.y, low.z = math.min(pos.x,low.x), math.min(pos.y,low.y), math.min(pos.z,low.z)
+                high.x, high.y, high.z = math.max(pos.x,high.x), math.max(pos.y,high.y), math.max(pos.z,high.z)
             end
         end
         for _, b in ipairs(ents.FindByClass(class)) do
             if b:GetDanceLeader() == p or b:GetNWString('AMPDance','') ~= '' then extend(b) end
         end
+        local dance = S.Dance(p)
         for _, other in player.Iterator() do
-            if active(other) and not other:IsDormant() and S.Dance(other) == S.Dance(p) then extend(other) end
+            if active(other) and not other:IsDormant() and S.Dance(other) == dance then extend(other) end
         end
         group = {at=CurTime()+0.2,center=(low+high)*0.5,radius=low:Distance(high)*0.5}
     end
     return group.center,group.radius
 end
-local mins,maxs = Vector(-4,-4,-4),Vector(4,4,4)
+local autoDance, autoAngle
+local cameraTrace = {mins=Vector(-4,-4,-4),maxs=Vector(4,4,4),mask=MASK_SOLID,output={}}
 function S.View(p,origin,angles,fov)
     local mode = options.camera
     if not mode or mode == 'normal' then free,lastView=nil,nil return end
@@ -81,14 +83,19 @@ function S.View(p,origin,angles,fov)
             local state = p.ActModClock
             local t = state and mod.DanceClock.Phase(state,CurTime())*2*math.pi or 0
             distance = distance + 16*math.cos(t)
-            yaw = yaw + (tonumber(util.CRC(S.Dance(p))) % 3 - 1)*40 + 24*math.sin(t)
+            local dance = S.Dance(p)
+            if autoDance ~= dance then
+                autoDance, autoAngle = dance, (tonumber(util.CRC(dance)) % 3 - 1)*40
+            end
+            yaw = yaw + autoAngle + 24*math.sin(t)
         end
         target = aim - Angle(0,yaw,0):Forward()*distance + vector_up*(options.height or 24)
         if lastView then target = LerpVector(1-math.exp(-10*FrameTime()),lastView,target) end
     end
     local delta = target - origin
-    if delta:Length() > range then target = origin + delta:GetNormalized()*range end
-    local hit = util.TraceHull({start=origin,endpos=target,mins=mins,maxs=maxs,mask=MASK_SOLID,filter=p})
+    if delta:LengthSqr() > range*range then target = origin + delta:GetNormalized()*range end
+    cameraTrace.start, cameraTrace.endpos, cameraTrace.filter = origin, target, p
+    local hit = util.TraceHull(cameraTrace) or cameraTrace.output
     if hit.StartSolid then return end
     lastView = hit.HitPos
     if free then free.pos = lastView end
@@ -98,6 +105,9 @@ end
 local glow = Material('sprites/light_glow02_add')
 local floorMat = Material('models/debug/debugwhite')
 local tiles, floorOrigin
+local tileTrace = {mask=MASK_SOLID_BRUSHONLY,output={}}
+local above, below = Vector(0,0,16), Vector(0,0,28)
+local palette = {}
 local function floorTiles(p)
     local pos = p:GetPos()
     if floorOrigin and pos:DistToSqr(floorOrigin) < 48^2 then return end
@@ -105,7 +115,8 @@ local function floorTiles(p)
     for x=-3,3 do
         for y=-3,3 do
             local mid = pos + Vector(x*35,y*35,0)
-            local tr = util.TraceLine({start=mid+vector_up*16,endpos=mid-vector_up*28,mask=MASK_SOLID_BRUSHONLY})
+            tileTrace.start, tileTrace.endpos = mid+above, mid-below
+            local tr = util.TraceLine(tileTrace) or tileTrace.output
             if tr.Hit and tr.HitNormal.z > 0.9 then
                 tiles[#tiles+1] = {pos=tr.HitPos+tr.HitNormal*0.6, normal=tr.HitNormal, offset=(x+y)*25}
             end
@@ -118,7 +129,7 @@ hook.Add('PostDrawTranslucentRenderables','AMP.Stage',function(depth,sky)
     if not active(p) or GetConVarNumber('actmod_sv_enabled_addef') == 0 then return end
     local t = CurTime()
     local hue = ((options.hue or 175) + t*24) % 360
-    local color = HSVToColor(hue,0.65,1)
+    local color = (options.light or options.spark) and HSVToColor(hue,0.65,1)
     if options.light then
         local light = DynamicLight(p:EntIndex()+18000)
         if light then
@@ -129,16 +140,23 @@ hook.Add('PostDrawTranslucentRenderables','AMP.Stage',function(depth,sky)
     if options.floor then
         floorTiles(p)
         render.SetMaterial(floorMat)
+        -- All tiles on a diagonal have the same tint.
+        for key in pairs(palette) do palette[key] = nil end
         for _, tile in ipairs(tiles) do
-            local tint = HSVToColor((hue+tile.offset)%360,0.74,0.65)
+            local tint = palette[tile.offset]
+            if not tint then
+                tint = HSVToColor((hue+tile.offset)%360,0.74,0.65)
+                palette[tile.offset] = tint
+            end
             render.DrawQuadEasy(tile.pos,tile.normal,32,32,tint,0)
         end
     end
     if options.spark then
         render.SetMaterial(glow)
+        local origin = p:GetPos()
         for i=1,16 do
             local a = t + i*math.pi/8
-            render.DrawSprite(p:GetPos()+Vector(56*math.cos(a),56*math.sin(a),40+32*math.sin(a*3+t)),10,10,color)
+            render.DrawSprite(origin+Vector(56*math.cos(a),56*math.sin(a),40+32*math.sin(a*3+t)),10,10,color)
         end
     end
 end)

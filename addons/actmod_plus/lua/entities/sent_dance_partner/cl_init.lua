@@ -9,13 +9,20 @@ end
 local function readProp(state, leader, slot)
     local source = leader["AAct_mdl" .. slot]
     local params = leader["AAct_Tmdl" .. slot]
-    state.source, state.params = source, params
-    state.path = IsValid(source) and source:GetModel() or (istable(params) and params.mdl)
-    if not IsValid(source) then return istable(params) end
-    state.material, state.skin = source:GetMaterial(), source:GetSkin()
+    local valid = IsValid(source)
+    local path = valid and source:GetModel() or (istable(params) and params.mdl)
+    local changed = state.source ~= source or state.path ~= path
+    state.source, state.params, state.path = source, params, path
+    if not valid then return istable(params) end
+    local material, skin, groups = source:GetMaterial(), source:GetSkin(), source:GetNumBodyGroups()
+    changed = changed or state.material ~= material or state.skin ~= skin or state.groups ~= groups
+    state.material, state.skin, state.groups = material, skin, groups
+    for i = 0, groups - 1 do
+        local value = source:GetBodygroup(i)
+        if state[i] ~= value then state[i], changed = value, true end
+    end
+    if changed then state.revision = (state.revision or 0) + 1 end
     state.sequence, state.cycle, state.rate = source:GetSequence(), source:GetCycle(), source:GetPlaybackRate()
-    state.groups = source:GetNumBodyGroups()
-    for i = 0, state.groups - 1 do state[i] = source:GetBodygroup(i) end
     return true
 end
 
@@ -162,7 +169,7 @@ end
 
 -- ActMod already owns the timers, effects and prop state on the player.
 -- Mirror the live client models, including late spawns and mid-dance removals.
-local function syncProp(partner, state, slot)
+local function syncProp(partner, state, slot, scripted)
     local key = "AAct_mdl" .. slot
     local source, copy = state.source, partner[key]
     local params, path = state.params, state.path
@@ -195,10 +202,14 @@ local function syncProp(partner, state, slot)
     if not IsValid(source) then return end
     copy.tHide = source.tHide
     -- Even an invisible prop can be the animated skeleton for another prop.
-    if copy:GetMaterial() ~= state.material then copy:SetMaterial(state.material) end
-    if copy:GetSkin() ~= state.skin then copy:SetSkin(state.skin) end
-    for group = 0, state.groups - 1 do
-        if copy:GetBodygroup(group) ~= state[group] then copy:SetBodygroup(group, state[group]) end
+    -- Scripts may also change the partner's copy between frames.
+    if scripted or copy.AppearanceRevision ~= state.revision then
+        if copy:GetMaterial() ~= state.material then copy:SetMaterial(state.material) end
+        if copy:GetSkin() ~= state.skin then copy:SetSkin(state.skin) end
+        for group = 0, state.groups - 1 do
+            if copy:GetBodygroup(group) ~= state[group] then copy:SetBodygroup(group, state[group]) end
+        end
+        copy.AppearanceRevision = state.revision
     end
     if copy:GetSequence() ~= state.sequence then copy:SetSequence(state.sequence) end
     copy:SetCycle(state.cycle)
@@ -216,7 +227,12 @@ function ENT:SyncActModProps(leader, pose)
     end
     if hasProps then self.SeenLeaderProps = true end
     if self.SeenLeaderProps then
-        for slot = 1, 4 do syncProp(self, pose.props[slot], slot) end
+        local scripts = A_AM and A_AM.ActMod and A_AM.ActMod.AdScrptPDraw
+        local scripted = scripts and scripts[dance]
+        for slot = 1, 4 do
+            local state = pose.props[slot]
+            if state.path or self['AAct_mdl' .. slot] then syncProp(self, state, slot, scripted) end
+        end
         return
     end
 
@@ -419,7 +435,7 @@ function ENT:UpdateDancePose(rendering)
         end
     end
 
-    if studio and studio.Partner then studio.Partner(self,leader,pose) end
+    if studio and studio.Partner then studio.Partner(self,leader,pose,rendering) end
 end
 
 function ENT:Think()

@@ -857,32 +857,39 @@ function A_AM.ActMod:Setuphook()
 			A_AM.ActMod.GRTSYS.Tim = CurTime()
 		end
 		hook.Add("PostRender", yR .."ActMod_PRender", function()
-			if A_AM.ActMod.GRTSYS and A_AM.ActMod.GRTSYS.GRT and istable(A_AM.ActMod.GRTSYS.TMDL) and not table.IsEmpty(A_AM.ActMod.GRTSYS.TMDL) then
-				if (A_AM.ActMod.GRTSYS.Tim - 0.3 or 0) <= CurTime() then
-					for k, pl in player.Iterator() do
-						if not IsValid(pl) or not pl:A_ActMod_GetIsAct() then continue end
-						A_AM.ActMod.GRTSYS.Tim = CurTime() + 1
+			local rt = A_AM.ActMod.GRTSYS
+			if not rt or not rt.GRT or not next(rt.TMDL) then return end
+			local now = CurTime()
+			if rt.Tim - 0.3 <= now then
+				for _, pl in player.Iterator() do
+					if IsValid(pl) and pl:A_ActMod_GetIsAct() then
+						rt.Tim = now + 1
+						break
 					end
 				end
-				if (A_AM.ActMod.GRTSYS.Tim or 0) > CurTime() then
-					for inm, cmdl in pairs(A_AM.ActMod.GRTSYS.TMDL) do
-						if IsValid(cmdl) then
-							render.PushRenderTarget(A_AM.ActMod.GRTSYS.GRT)
-							render.Clear(0, 0, 0, 0)
-							cam.Start3D(A_AM.ActMod.GRTSYS.POS, A_AM.ActMod.GRTSYS.ANG, 70, 0, 0, 512, 512)
-								cmdl:DrawModel()
-							cam.End3D()
-							render.PopRenderTarget()
-						else
-							A_AM.ActMod.GRTSYS.TMDL[inm] = nil
-						end
-					end
+			end
+			-- Only deferred measurements need this pass. Clear depth between
+			-- models but use the same render target and camera for the batch.
+			local drawing = false
+			for key, model in pairs(rt.TMDL) do
+				if not IsValid(model) then
+					rt.TMDL[key] = nil
+				elseif rt.Tim <= now then
+					model:Remove()
+					rt.TMDL[key] = nil
 				else
-					for inm, cmdl in pairs(A_AM.ActMod.GRTSYS.TMDL) do
-						if IsValid(cmdl) then A_AM.ActMod.GRTSYS.TMDL[inm]:Remove() end
-						A_AM.ActMod.GRTSYS.TMDL[inm] = nil
+					if not drawing then
+						render.PushRenderTarget(rt.GRT)
+						cam.Start3D(rt.POS, rt.ANG, 70, 0, 0, 512, 512)
+						drawing = true
 					end
+					render.Clear(0, 0, 0, 0)
+					model:DrawModel()
 				end
+			end
+			if drawing then
+				cam.End3D()
+				render.PopRenderTarget()
 			end
 		end)
 		

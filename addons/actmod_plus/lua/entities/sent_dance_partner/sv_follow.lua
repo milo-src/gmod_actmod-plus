@@ -51,17 +51,40 @@ hook.Add("OnReloaded", "ActModPlus.DancePartner.RestoreFollow", function()
     end
 end)
 
+-- Cache only shared edges. A bot pops its own list and always keeps its
+-- own final goal. Recheck blocked areas before using a recent corridor.
+local routes, routeCursor = {}, 1
+local function reuseRoute(first, last, maxDrop, goal, now)
+    for _, path in ipairs(routes) do
+        if path.expires > now and path.first == first and path.last == last and path.drop == maxDrop then
+            local points = {goal}
+            for i, area in ipairs(path.areas) do
+                if not IsValid(area) or area:IsBlocked() then
+                    path.expires = 0
+                    return
+                end
+                points[i + 1] = path.edges[i]
+            end
+            return points
+        end
+    end
+end
+
 -- Keep the search local: the engine's global nav open list may be in use by
 -- unrelated NPCs. Only search when the straight walk to a trail point is blocked.
-local function route(start, goal, maxDrop)
+local function route(start, goal, maxDrop, now)
     local first = navmesh.GetNearestNavArea(start, false, 128, true)
     local last = navmesh.GetNearestNavArea(goal, false, 128, true)
-    if not IsValid(first) or not IsValid(last) or first:GetID() == last:GetID() then return end
-
+    if not IsValid(first) or not IsValid(last) then return end
     local firstID, lastID = first:GetID(), last:GetID()
+    if firstID == lastID then return end
+    local shared = now and reuseRoute(first, last, maxDrop, goal, now)
+    if shared then return shared end
+
     local lastCenter = last:GetCenter()
-    local areas, open, costs = {[firstID] = first}, {[firstID] = 0}, {[firstID] = 0}
+    local areas, costs = {[firstID] = first}, {[firstID] = 0}
     local parents, closed = {}, {}
+    local open = {[firstID] = 0}
     for _ = 1, 180 do
         local id, best = nil, math.huge
         for candidate, score in pairs(open) do
@@ -70,14 +93,21 @@ local function route(start, goal, maxDrop)
         if not id then return end
         local current = areas[id]
         if id == lastID then
+            local path = now and {first=first, last=last, drop=maxDrop, expires=now + 0.25, areas={}, edges={}}
             local points = {goal}
             while id ~= firstID do
                 local previous = areas[parents[id]]
                 -- Aim for the shared edge, not the middle of a large room.
                 local edge = current:GetClosestPointOnArea(previous:GetCenter())
                 local other = previous:GetClosestPointOnArea(edge)
-                points[#points + 1] = (edge + other) * 0.5
+                local portal = (edge + other) * 0.5
+                if path then path.areas[#points], path.edges[#points] = current, portal end
+                points[#points + 1] = portal
                 id, current = parents[id], previous
+            end
+            if path then
+                routes[routeCursor] = path
+                routeCursor = routeCursor % 16 + 1
             end
             return points
         end
@@ -129,7 +159,9 @@ local function waypoint(group, bot, pos, goal, cursor, now)
     if pathBudget > 0 and now >= (bot.NextRoute or 0) and navmesh.IsLoaded() then
         pathBudget = pathBudget - 1
         bot.NextRoute = now + 0.8
-        bot.Waypoints = route(pos, goal, group.party and 18 or 48)
+        -- A single bot cannot request a second path before this cache expires.
+        local share = group.bots and #group.bots > 1
+        bot.Waypoints = route(pos, goal, group.party and 18 or 48, share and now)
     end
     local points = bot.Waypoints
     if points then

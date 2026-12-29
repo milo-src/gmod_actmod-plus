@@ -209,7 +209,9 @@ function A_AM.ActMod.GestureSystem:PlayGesture(ply, options ,dntS)
     
     if not dntS then FadeOutOtherSlots(ply, slotIndex) end
     
+    ply.ActMod_GestureData.activeSlots = nil
     slot.active = true
+    slot.clipLength = length
     slot.mat = Mat
     slot.sequence = sequence
     slot.sequenceName = animName
@@ -261,11 +263,12 @@ function A_AM.ActMod.GestureSystem:StopGesture(ply,fadeTime,slotIndex)
         return
     end
     local slot = ply.ActMod_GestureData.slots[slotIndex]
-    if not (slot.active and fadeTime > 0) and (not slot or not slot.active or slot.isFadingOut) then return end
+    if not slot or not slot.active or (fadeTime <= 0 and slot.isFadingOut) then return end
     if fadeTime <= 0 then
 		ply:AddVCDSequenceToGestureSlot(slot.slotType, 0, 1, true)
 		ply:SetLayerPlaybackRate(slot.slotType, 1)
 		ply:AnimSetGestureWeight(slot.slotType, 0)
+		ply.ActMod_GestureData.activeSlots = nil
 		slot.active = false
 		slot.cycle = 0
 		slot.weight = 0
@@ -327,11 +330,25 @@ function A_AM.ActMod.GestureSystem:SetPlaybackRate(ply, slotIndex, rate)
     end
 end
 
+-- Slot membership only changes on play, stop or the end of a fade.
+-- Keep the original index order when multiple gestures overlap.
+local function activeSlots(data)
+    if data.activeSlots then return data.activeSlots end
+    local active = {}
+    for i, slot in ipairs(data.slots) do
+        if slot.active then active[#active+1] = slot end
+    end
+    data.activeSlots = active
+    return active
+end
+
 function A_AM.ActMod.GestureSystem:UpdateGestures(ply)
     if not IsValid(ply) or not ply.ActMod_GestureData then return end
+    local data = ply.ActMod_GestureData
+    local active = activeSlots(data)
+    if #active == 0 then return end
     local curTime = CurTime()
     local isPlayer = IsPlayer(ply)
-    local data = ply.ActMod_GestureData
     if CLIENT and isPlayer and ply:IsDormant() then
         data.wasDormant = true
         return
@@ -339,8 +356,7 @@ function A_AM.ActMod.GestureSystem:UpdateGestures(ply)
     local resume = data.wasDormant
     data.wasDormant = nil
 
-    for i = 1, A_AM.ActMod.GestureSystem.NUM_SLOTS do
-        local slot = ply.ActMod_GestureData.slots[i]
+    for _, slot in ipairs(active) do
         if slot.active then
             local timeSinceStart = math.max(curTime - slot.startTime, 0)
             local fadeInProgress = slot.fadeInTime > 0 and math.min(timeSinceStart / slot.fadeInTime, 1) or 1
@@ -348,12 +364,17 @@ function A_AM.ActMod.GestureSystem:UpdateGestures(ply)
                 slot.isFadingOut = true
                 slot.fadeOutStartTime = slot.startTime + slot.duration
             end
-			if slot.sequence == -1 then slot.active = false slot.cycle = 0 slot.weight = 0 continue end
+            if slot.sequence == -1 then
+                data.activeSlots = nil
+                slot.active, slot.cycle, slot.weight = false, 0, 0
+                continue
+            end
 			slot.weight = Lerp(fadeInProgress, 0, (slot.targetWeight or 1))
             if slot.isFadingOut then
                 local fadeOutProgress = slot.fadeOutTime > 0 and math.Clamp((curTime - slot.fadeOutStartTime) / slot.fadeOutTime, 0, 1) or 1
                 slot.weight = Lerp(fadeOutProgress, slot.weight, 0)
                 if fadeOutProgress >= 1 then
+                    data.activeSlots = nil
                     slot.active = false
                     slot.weight = 0
 					slot.cycle = 0
@@ -380,10 +401,11 @@ function A_AM.ActMod.GestureSystem:UpdateGestures(ply)
 					if changed then
 						local seq = ply:LookupSequence(slot.sequenceName)
 						if not seq or seq < 0 then continue end
-						slot.model, slot.sequence = model, seq
+						slot.model, slot.sequence, slot.clipLength = model, seq, nil
 					end
-					local sequenceDuration = ply:SequenceDuration(slot.sequence)
+					local sequenceDuration = slot.clipLength or ply:SequenceDuration(slot.sequence)
 					if sequenceDuration > 0 then
+						slot.clipLength = sequenceDuration
 						local elapsed = math.max(curTime - (slot.cycleTime or slot.startTime), 0)
 						local progress = (slot.initialCycle or 0) + elapsed * slot.playbackRate / sequenceDuration
 						local turn = math.floor(progress)
@@ -430,13 +452,7 @@ end
 
 function A_AM.ActMod.GestureSystem:GetActiveSlotCount(ply)
     if not IsValid(ply) or not ply.ActMod_GestureData then return 0 end
-    local count = 0
-    for i = 1, A_AM.ActMod.GestureSystem.NUM_SLOTS do
-        if ply.ActMod_GestureData.slots[i].active then
-            count = count + 1
-        end
-    end
-    return count
+    return #activeSlots(ply.ActMod_GestureData)
 end
 
 function A_AM.ActMod.GestureSystem:GetDebugInfo(ply)
@@ -599,18 +615,22 @@ local function DrawProgressSpiral(x, y, size, progress)
 	end
 end
 
+local rayX, rayY = {}, {}
+for i = 1, 20 do
+	local angle = math.rad((i / 20) * 360)
+	rayX[i], rayY[i] = math.cos(angle), math.sin(angle)
+end
 local function DrawProgressRadial(x, y, size, progress)
 	local centerX = x + size / 2
 	local centerY = y + size / 2
 	local maxRadius = size / 2 - 4
 	local aaa = 0.5+0.5*math.abs(math.sin(CurTime()*8))
-	local rays = 20
+	local rays = #rayX
 	for i = 1, rays do
-		local angle = math.rad((i / rays) * 360)
 		local rayProgress = math.max(0, (progress - (i - 1) / rays) * rays)
 		rayProgress = math.min(rayProgress, 1)
-		local endX = centerX + math.cos(angle) * maxRadius * rayProgress
-		local endY = centerY + math.sin(angle) * maxRadius * rayProgress
+		local endX = centerX + rayX[i] * maxRadius * rayProgress
+		local endY = centerY + rayY[i] * maxRadius * rayProgress
 		if rayProgress < 1 then
 			surface.SetDrawColor(100, 200, 255, 255)
 		else
@@ -620,14 +640,13 @@ local function DrawProgressRadial(x, y, size, progress)
 	end
 end
 
-local function DrawGestureIcon(x, y, slot, Tab,GISize)
+local function DrawGestureIcon(x, y, slot, gcvNTy, GISize)
 	local size = GISize or HUD.IconSize
 	local aapl = 1
 	if slot.isFadingOut then aapl = slot.weight end
 	local progress = slot.duration < 0 and 0 or math.Clamp((CurTime() - slot.startTime)/slot.duration,0,1)
 	surface.SetDrawColor(30, 30, 35, 100*aapl)
 	surface.DrawRect(x, y, size, size)
-	local gcvNTy = GetConVarNumber("actmod_cl_g_hud_typ")
 	if not slot.isFadingOut then
 		if gcvNTy == 1 then
 			DrawProgressFillVertical(x, y, size, progress)
@@ -642,7 +661,7 @@ local function DrawGestureIcon(x, y, slot, Tab,GISize)
 		end
 	end
 	local iconPadding = 5
-	local mat = GetMaterial(Tab[2] or "icon64/tool.png")
+	local mat = GetMaterial(slot.mat ~= "" and slot.mat or "icon64/tool.png")
 	surface.SetDrawColor(Color(255, 255, 255, 255*aapl))
 	surface.SetMaterial(mat)
 	surface.DrawTexturedRect(x + iconPadding, y + iconPadding, size - iconPadding * 2, size - iconPadding * 2)
@@ -668,33 +687,35 @@ local function DrawGestureIcon(x, y, slot, Tab,GISize)
 	end
 end
 
+local function hudOrder(a, b)
+	return not a.isFadingOut and a.layerIndex > b.layerIndex
+end
+
 local function DrawGestureHUD()
-	if GetConVarNumber("actmod_cl_g_hud_typ") == 0 then return end
+	local style = GetConVarNumber("actmod_cl_g_hud_typ")
+	if style == 0 then return end
 	local ent = LocalPlayer()
 	if not IsValid(ent) or not ent.ActMod_GestureData then return end
-	local data,activeSlots = ent.ActMod_GestureData,{}
-	for i = 1, A_AM.ActMod.GestureSystem.NUM_SLOTS do
-		if data.slots[i].active then
-			table.insert(activeSlots, {index = i, slot = data.slots[i]})
-		end
-	end
-	if #activeSlots == 0 then return end
-	table.sort(activeSlots, function(a, b) return (not a.slot.isFadingOut and a.index > b.index ) end)
+	local data = ent.ActMod_GestureData
+	local active = activeSlots(data)
+	if #active == 0 then return end
+	local icons = data.hudSlots or {}
+	data.hudSlots = icons
+	for i, slot in ipairs(active) do icons[i] = slot end
+	for i = #icons, #active + 1, -1 do icons[i] = nil end
+	if #icons > 1 then table.sort(icons, hudOrder) end
 	local aawh = math.min(math.max(ScrW(),ScrH()),1280)
 	local GISize = HUD.IconSize*(aawh*0.0009)
-	local totalWidth = (#activeSlots * GISize) + ((#activeSlots - 1) * HUD.Spacing)
 	local startX = ScrW()*0.18
 	local startY = ScrH()*0.85 - GISize
-	for i, slotData in pairs(activeSlots) do
-		local slot = slotData.slot
+	for i, slot in ipairs(icons) do
 		local x = startX + ((i - 1) * (GISize + HUD.Spacing))
 		local y = startY
 		local alpha = slot.weight
-		local mat = slot.mat ~= "" and slot.mat or false
 		if alpha < 1 then
 			y = y + (1 - alpha) * 20
 		end
-		DrawGestureIcon(x, y, slot ,{alpha,mat},GISize)
+		DrawGestureIcon(x, y, slot, style, GISize)
 	end
 end
 hook.Add("HUDPaint", "ActMd_GestureSystem_UserHUD", function() DrawGestureHUD() end)

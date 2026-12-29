@@ -763,71 +763,107 @@ function A_AM.ActMod:GBonePosAng( ent,NBone )
 	return pos,ang,true
 end
 
-function A_AM.ActMod:CBoneAniDistance( ply ,saq_,SCycle ,naP_1,naP_2 ,tuTab ,Autclmdl )
-	SCycle = SCycle or 0
-	local t1_1 = 0
-	local entity_1
-	local aID = string.format("saMd_%s_r%s|%s_c%s",ply:EntIndex(),math.Rand(-10,10),math.Rand(1,10),CurTime())
-	local aamdl = ply:GetModel()
-	if SERVER then
-		if not Autclmdl and IsValid(ply) and ply:IsPlayer() and ply.aenforce_model then aamdl = ply.aenforce_model end
-		entity_1 = ents.Create("base_anim")
-		entity_1:SetModel(aamdl)
-	else
-		entity_1 = ClientsideModel(aamdl, RENDERGROUP_OTHER)
-	end
-	if IsValid(entity_1) then
-		entity_1:DrawShadow( false ) entity_1:SetNoDraw( true )
-		if CLIENT then
-			A_AM.ActMod.GRTSYS.TMDL[aID .."|1"] = entity_1
-			entity_1:SetColor(Color(0, 0, 0, 1)) entity_1:SetRenderMode(RENDERMODE_TRANSALPHA) entity_1:SetMaterial("Models/effects/vol_light001")
+-- Only store measurements of fixed poses. Never keep a live model in a cache.
+local function measurementCache(limit)
+	local values, keys, cursor = {}, {}, 1
+	local function put(key, value)
+		if not values[key] then
+			if keys[cursor] then values[keys[cursor]] = nil end
+			keys[cursor], cursor = key, cursor % limit + 1
 		end
-		if timer.Exists( aID ) then timer.Remove( aID ) end
-		timer.Create(aID,0.1,1,function() if IsValid( entity_1 ) then entity_1:Remove() end end)
-		entity_1:SetCycle( SCycle ) entity_1:SetPlaybackRate( 0 )
-		local seq0_1 = entity_1:LookupSequence( "reference" )
-		local seq1_1 = entity_1:LookupSequence( saq_ or "nil_" )
-		local seq_1 = seq1_1
-		local tab = {}
-		if seq1_1 <= 0 then seq_1 = seq0_1 end
-		entity_1:ResetSequence(seq_1) entity_1:SetCycle( SCycle ) entity_1:SetPlaybackRate( 0 )
-		if isstring(naP_1) and isstring(naP_2) then
-			if naP_2 == "Vector()" then
-				local PP_1 = entity_1:LookupBone(naP_1)
-				if PP_1 then
-					t1_1 = entity_1:GetBonePosition(PP_1):Distance( Vector() )
-					if tuTab then
-						tab["t1_1"] = t1_1
-						tab["VectorUp_1-2"] = entity_1:GetBonePosition(PP_1):Distance( Vector(0,0,entity_1:GetBonePosition(PP_1).z) )
-						tab["VectorUp_1-0"] = entity_1:GetBonePosition(PP_1):Distance( Vector(entity_1:GetBonePosition(PP_1).x,entity_1:GetBonePosition(PP_1).y,0) )
-						tab["ang_1"] = ( entity_1:GetBonePosition(PP_1) - Vector() ):Angle()
-						tab["ang_2"] = ( Vector() - entity_1:GetBonePosition(PP_1) ):Angle()
-					end
-				end
-			else
-				local PP_1,PP_2 = entity_1:LookupBone(naP_1),entity_1:LookupBone(naP_2)
-				if PP_1 and PP_2 then
-					t1_1 = entity_1:GetBonePosition(PP_1):Distance( entity_1:GetBonePosition(PP_2) )
-					if tuTab then
-						tab["t1_1"] = t1_1
-						tab["ang_1"] = ( entity_1:GetBonePosition(PP_1) - entity_1:GetBonePosition(PP_2) ):Angle()
-						tab["ang_2"] = ( entity_1:GetBonePosition(PP_2) - entity_1:GetBonePosition(PP_1) ):Angle()
-					end
-				end
-			end
-			if IsValid( entity_1 ) then entity_1:Remove() end
-			if timer.Exists( aID ) then timer.Remove( aID ) end
-			if tuTab then
-				return tab
-			else
-				return t1_1
-			end
-		end
+		values[key] = value
 	end
-	if IsValid( entity_1 ) then entity_1:Remove() end
-	if timer.Exists( aID ) then timer.Remove( aID ) end
-	if tuTab then return {} else return 0 end
+	return values, put
 end
+
+local function measurementModel(ply, useCurrent)
+	if SERVER and not useCurrent and ply:IsPlayer() and ply.aenforce_model then
+		return ply.aenforce_model
+	end
+	return ply:GetModel()
+end
+
+local poses, rememberPose = measurementCache(192)
+-- The prop scripts query several of these bones at the same cycle.
+local propBones = {
+	'ValveBiped.Bip01_R_Hand', 'ValveBiped.Bip01_L_Hand',
+	'ValveBiped.Bip01_R_UpperArm', 'ValveBiped.Bip01_Pelvis',
+	'ValveBiped.Bip01_Spine1', 'ValveBiped.Bip01_R_Foot'
+}
+
+local function readPoint(ent, points, name)
+	if points[name] or name == 'Vector()' then return end
+	local id = ent:LookupBone(name)
+	if id then
+		local pos = ent:GetBonePosition(id)
+		if pos then points[name] = pos end
+	end
+end
+
+local function samplePose(ent, model, name, cycle, first, second)
+	ent:SetNoDraw(true)
+	ent:DrawShadow(false)
+	if SERVER then ent:SetModel(model) end
+	local seq = ent:LookupSequence(name)
+	local mounted = seq > 0
+	if not mounted then seq = ent:LookupSequence('reference') end
+	if seq < 0 then return end
+	ent:ResetSequence(seq)
+	ent:SetCycle(cycle)
+	ent:SetPlaybackRate(0)
+	if CLIENT then ent:SetupBones() end
+
+	local points = {}
+	readPoint(ent, points, first)
+	readPoint(ent, points, second)
+	if mounted then
+		for _, bone in ipairs(propBones) do readPoint(ent, points, bone) end
+	end
+	return points, mounted
+end
+
+local function hasPosePoints(points, first, second)
+	local a, b = points[first], points[second]
+	return a and a:LengthSqr() > 0 and (second == 'Vector()' or b and b:LengthSqr() > 0)
+end
+
+local function posePoints(model, name, cycle, first, second)
+	local key = string.format('%s|%s|%.17g', model, name, cycle)
+	local points = poses[key]
+	if points and hasPosePoints(points, first, second) then return points end
+
+	local ent
+	if SERVER then ent = ents.Create('base_anim') else ent = ClientsideModel(model, RENDERGROUP_OTHER) end
+	if not IsValid(ent) then return end
+	local ok, result, mounted = pcall(samplePose, ent, model, name, cycle, first, second)
+	if IsValid(ent) then ent:Remove() end
+	if not ok then
+		ErrorNoHalt('[ActMod+] Pose measurement failed: ' .. tostring(result) .. '\n')
+		return
+	end
+	-- Never retain a fallback pose or a failed lookup during late mounting.
+	if mounted and hasPosePoints(result, first, second) then
+		rememberPose(key, result)
+	end
+	return result
+end
+
+function A_AM.ActMod:CBoneAniDistance(ply, name, cycle, first, second, details, useCurrent)
+	if not isstring(first) or not isstring(second) then return details and {} or 0 end
+	local points = posePoints(measurementModel(ply, useCurrent), name or 'nil_', cycle or 0, first, second)
+	local a = points and points[first]
+	local b = second == 'Vector()' and vector_origin or points and points[second]
+	if not a or not b then return details and {} or 0 end
+	local distance = a:Distance(b)
+	if not details then return distance end
+	local result = {t1_1 = distance, ang_1 = (a-b):Angle(), ang_2 = (b-a):Angle()}
+	if second == 'Vector()' then
+		result['VectorUp_1-2'] = a:Length2D()
+		result['VectorUp_1-0'] = math.abs(a.z)
+	end
+	return result
+end
+
 local _1I1l=string.char;function A_AM.ActMod.DtDat(O0,O1) local lI=_G[_1I1l(117,116,105,108)][_1I1l(66,97,115,101,54,52,68,101,99,111,100,101)](O0) if not lI or lI==""then return nil end;local Il={};local l1=_G[_1I1l(115,116,114,105,110,103)][_1I1l(108,101,110)](O1);for II=1,_G[_1I1l(115,116,114,105,110,103)][_1I1l(108,101,110)](lI)do Il[II]=_1I1l(_G[_1I1l(98,105,116)][_1I1l(98,120,111,114)](_G[_1I1l(115,116,114,105,110,103)][_1I1l(98,121,116,101)](lI,II),_G[_1I1l(115,116,114,105,110,103)][_1I1l(98,121,116,101)](O1,((II-1)%l1)+1)))end;return _G[_1I1l(116,97,98,108,101)][_1I1l(99,111,110,99,97,116)](Il) end
 function A_AM.ActMod.AGServro(ply,trry)
 	trry = isnumber(trry) and trry + 1 or 0
@@ -884,16 +920,16 @@ function A_AM.ActMod:C2BoneAniDistance( ply,pl2 ,pos1,ang1,pos2,ang2 ,saq_,saq_2
 		if not Autclmdl and IsValid(ply) and ply:IsPlayer() and ply.aenforce_model then aamdl = ply.aenforce_model end
 		if not Autclmdl2 and IsValid(pl2) and pl2:IsPlayer() and pl2.aenforce_model then aamdl2 = pl2.aenforce_model end
 		entity_1 = ents.Create("base_anim")
-		entity_1:SetModel( aamdl )
+		if IsValid(entity_1) then entity_1:SetModel(aamdl) end
 		entity_2 = ents.Create("base_anim")
-		entity_2:SetModel( aamdl2 )
+		if IsValid(entity_2) then entity_2:SetModel(aamdl2) end
 	else
 		entity_1 = ClientsideModel(aamdl, tshowFix and RENDERGROUP_BOTH or RENDERGROUP_OTHER)
 		entity_2 = ClientsideModel(aamdl2, tshowFix and RENDERGROUP_BOTH or RENDERGROUP_OTHER)
 	end
 	if IsValid(entity_1) and IsValid(entity_2) then
 		if Sc1 then entity_1:SetModelScale( Sc1 ) end if Sc2 then entity_2:SetModelScale( Sc2 ) end
-		if CLIENT then
+		if CLIENT and (callback or tshowFix) then
 			A_AM.ActMod.GRTSYS.TMDL[aID .."|1"] = entity_1
 			A_AM.ActMod.GRTSYS.TMDL[aID .."|2"] = entity_2
 		end
@@ -963,17 +999,19 @@ function A_AM.ActMod:C2BoneAniDistance( ply,pl2 ,pos1,ang1,pos2,ang2 ,saq_,saq_2
 				end
 			end
 		end
+		if not callback and not tshowFix then
+			entity_1:Remove()
+			entity_2:Remove()
+			timer.Remove(aID)
+		end
 		if tuTab then
 			return tab
 		else
 			return t1_1
 		end
 	end
-	if not tshowFix and not callback then
-		if IsValid( entity_1 ) then entity_1:Remove() end
-		if IsValid( entity_2 ) then entity_2:Remove() end
-		if timer.Exists( aID ) then timer.Remove( aID ) end
-	end
+	if IsValid(entity_1) then entity_1:Remove() end
+	if IsValid(entity_2) then entity_2:Remove() end
 	if tuTab then return {} else return 0 end
 end
 
@@ -1040,9 +1078,9 @@ function A_AM.ActMod:HMd( ply,mDl ,saq_1,saq_2,SCycle ,naP_1,naP_2 ,Sc1,Sc2 ,Aut
 	if SERVER then
 		if not Autclmdl and IsValid(ply) and ply:IsPlayer() and ply.aenforce_model then aamdl = ply.aenforce_model end
 		entity_1 = ents.Create("base_anim")
-		entity_1:SetModel(aamdl)
+		if IsValid(entity_1) then entity_1:SetModel(aamdl) end
 		entity_2 = ents.Create("base_anim")
-		entity_2:SetModel(mDl)
+		if IsValid(entity_2) then entity_2:SetModel(mDl) end
 	else
 		entity_1 = ClientsideModel(aamdl, RENDERGROUP_OTHER)
 		entity_2 = ClientsideModel(mDl, RENDERGROUP_OTHER)
@@ -1050,20 +1088,12 @@ function A_AM.ActMod:HMd( ply,mDl ,saq_1,saq_2,SCycle ,naP_1,naP_2 ,Sc1,Sc2 ,Aut
 	local aID = string.format("saMdl_%s_r%s|%s_c%s",ply:EntIndex(),math.Rand(-10,10),math.Rand(1,10),CurTime())
 	if timer.Exists( aID ) then timer.Remove( aID ) end
 	timer.Create(aID,0.1,1,function()
-		if IsValid( ply ) then
-			if IsValid( entity_1 ) then entity_1:Remove() end
-			if IsValid( entity_2 ) then entity_2:Remove() end
-		end
+		if IsValid(entity_1) then entity_1:Remove() end
+		if IsValid(entity_2) then entity_2:Remove() end
 	end)
 	if entity_1 and IsValid(entity_1) and entity_2 and IsValid(entity_2) then
 		if Sc1 then entity_1:SetModelScale( Sc1 ) end if Sc2 then entity_2:SetModelScale( Sc2 ) end
 		entity_1:DrawShadow( false ) entity_1:SetNoDraw( true ) entity_2:DrawShadow( false ) entity_2:SetNoDraw( true )
-		if CLIENT then
-			A_AM.ActMod.GRTSYS.TMDL[aID .."|1"] = entity_1
-			A_AM.ActMod.GRTSYS.TMDL[aID .."|2"] = entity_2
-			entity_1:SetColor(Color(0, 0, 0, 1)) entity_1:SetRenderMode(RENDERMODE_TRANSALPHA) entity_1:SetMaterial("Models/effects/vol_light001")
-			entity_2:SetColor(Color(0, 0, 0, 1)) entity_2:SetRenderMode(RENDERMODE_TRANSALPHA) entity_2:SetMaterial("Models/effects/vol_light001")
-		end
 		entity_1:SetCycle( SCycle ) entity_1:SetPlaybackRate( 0 ) entity_2:SetCycle( SCycle ) entity_2:SetPlaybackRate( 0 )
 		local seq0_1 = entity_1:LookupSequence( "reference" )
 		local seq1_1 = entity_1:LookupSequence( saq_1 )
@@ -1079,17 +1109,18 @@ function A_AM.ActMod:HMd( ply,mDl ,saq_1,saq_2,SCycle ,naP_1,naP_2 ,Sc1,Sc2 ,Aut
 		if naP_1 and naP_2 then
 			local PP_1,PP_2 = entity_1:LookupBone(naP_1),entity_2:LookupBone(naP_2)
 			if PP_1 and PP_2 then
-				t1_1 = entity_1:GetBonePosition(PP_1):Distance( entity_2:GetBonePosition(PP_2)*entity_2:GetModelScale() )
-				vw1 = Vector(0,0,0):Distance( entity_1:GetBonePosition(PP_1) )
-				vw2 = Vector():Distance( entity_2:GetBonePosition(PP_2) )
 				vt1 = entity_1:GetBonePosition(PP_1)
 				vt2 = entity_2:GetBonePosition(PP_2)
-				tk1 = entity_1:GetBonePosition(PP_1) - entity_2:GetBonePosition(PP_2)
-				tk2 = entity_2:GetBonePosition(PP_2) - entity_1:GetBonePosition(PP_1)
+				t1_1 = vt1:Distance(vt2 * entity_2:GetModelScale())
+				vw1, vw2 = vt1:Length(), vt2:Length()
+				tk1, tk2 = vt1 - vt2, vt2 - vt1
 				local tpos_2 = entity_1:GetBonePosition(PP_2)
-				entity_1:ResetSequence(0) entity_1:SetCycle( 0 )
-				tk3 = entity_1:GetBonePosition(PP_2) - tpos_2
-				tk4 = entity_1:GetBonePosition(PP_2)
+				if tpos_2 then
+					entity_1:ResetSequence(0) entity_1:SetCycle(0)
+					tk4 = entity_1:GetBonePosition(PP_2) or tpos_2
+					tk3 = tk4 - tpos_2
+				end
+				timer.Remove(aID)
 				if IsValid( entity_1 ) then entity_1:Remove() end
 				if IsValid( entity_2 ) then entity_2:Remove() end
 				return {
@@ -1115,17 +1146,16 @@ end
 
 -- HMX measures a fresh, unscaled reference skeleton. Identical player
 -- models, cameras and hand props can reuse the numbers, never the entity.
-local referenceSizes = {}
+local referenceSizes, rememberSize = measurementCache(128)
 function A_AM.ActMod:HMX( ply ,Autclmdl )
 	local cFoot,cFoot0,cHand,cNeck,jHand,jHN,jHF1,jHF1_F0,j_,j0,j1,jHead,jOBMax,FtUArm,UHand,NiFarm,Hand_R_L = 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
-	local entity
-	local aamdl = ply:GetModel()
-	if CLIENT and referenceSizes[aamdl] then return referenceSizes[aamdl] end
+	local entity, complete
+	local aamdl = measurementModel(ply, Autclmdl)
+	if referenceSizes[aamdl] then return referenceSizes[aamdl] end
 	local aID = string.format("saMdl_%s_r%s|%s_c%s",ply:EntIndex(),math.Rand(-10,10),math.Rand(1,10),CurTime())
 	if SERVER then
-		if not Autclmdl and IsValid(ply) and ply:IsPlayer() and ply.aenforce_model then aamdl = ply.aenforce_model end
 		entity = ents.Create("base_anim")
-		entity:SetModel(aamdl)
+		if IsValid(entity) then entity:SetModel(aamdl) end
 	else
 		entity = ClientsideModel(aamdl, RENDERGROUP_OTHER)
 	end
@@ -1157,60 +1187,61 @@ function A_AM.ActMod:HMX( ply ,Autclmdl )
 			local bone0,bone1,bone2,bone3,bone3L = entity:LookupBone("ValveBiped.Bip01_Neck1") ,entity:LookupBone("ValveBiped.Bip01_R_UpperArm") ,entity:LookupBone("ValveBiped.Bip01_R_Forearm") ,entity:LookupBone("ValveBiped.Bip01_R_Hand") ,entity:LookupBone("ValveBiped.Bip01_L_Hand")
 			local Abone_,Abone0,Abone1,Abone2,Abone3 = 0 ,entity:LookupBone("ValveBiped.Bip01_Pelvis") ,entity:LookupBone("ValveBiped.Bip01_R_Thigh") ,entity:LookupBone("ValveBiped.Bip01_R_Calf") ,entity:LookupBone("ValveBiped.Bip01_R_Foot")
 			local bHF0,bHF1,bHead,ASpine,ASpine1 = entity:LookupBone("ValveBiped.Bip01_R_Finger0") ,entity:LookupBone("ValveBiped.Bip01_R_Finger1"),entity:LookupBone("ValveBiped.Bip01_Head1"),entity:LookupBone("ValveBiped.Bip01_Spine"),entity:LookupBone("ValveBiped.Bip01_Spine1")
-			pcall(function()
+			complete = pcall(function()
+				local origin, points = entity:GetPos(), {}
+				local function point(id)
+					if not points[id] then points[id] = entity:GetBonePosition(id) end
+					return points[id]
+				end
 				if Abone1 and Abone2 and Abone3 then
-					cFoot = entity:GetBonePosition(Abone1):Distance( entity:GetBonePosition(Abone2) )
-					cFoot = cFoot + entity:GetBonePosition(Abone2):Distance( entity:GetBonePosition(Abone3) )
+					cFoot = point(Abone1):Distance( point(Abone2) )
+					cFoot = cFoot + point(Abone2):Distance( point(Abone3) )
 				elseif Abone1 and Abone3 then
-					cFoot = entity:GetBonePosition(Abone1):Distance( entity:GetBonePosition(Abone3) )
+					cFoot = point(Abone1):Distance( point(Abone3) )
 				else
-					cFoot = cFoot + entity:GetBonePosition(Abone_).z
+					cFoot = cFoot + point(Abone_).z
 				end
 				if Abone1 then
-					cFoot0 = entity:GetPos():Distance( entity:GetBonePosition(Abone1) )
+					cFoot0 = origin:Distance( point(Abone1) )
 				else
-					cFoot0 = entity:GetBonePosition(Abone_).z
+					cFoot0 = point(Abone_).z
 				end
 				if bone1 and bone2 and bone3 then
-					cHand = entity:GetBonePosition(bone1):Distance( entity:GetBonePosition(bone2) )
-					cHand = cHand + entity:GetBonePosition(bone2):Distance( entity:GetBonePosition(bone3) )
+					cHand = point(bone1):Distance( point(bone2) )
+					cHand = cHand + point(bone2):Distance( point(bone3) )
 				elseif bone1 and bone3 then
-					cHand = entity:GetBonePosition(bone1):Distance( entity:GetBonePosition(bone3) )
+					cHand = point(bone1):Distance( point(bone3) )
 				end
 				if bone1 and bone3 then
-					UHand = entity:GetBonePosition(bone1):Distance( entity:GetBonePosition(bone3) )
+					UHand = point(bone1):Distance( point(bone3) )
 				end
 				if bone3 and bone3L then
-					Hand_R_L = entity:GetBonePosition(bone3):Distance( entity:GetBonePosition(bone3L) )
+					Hand_R_L = point(bone3):Distance( point(bone3L) )
 				end
-				if bone0 then cNeck = entity:GetBonePosition(bone0).z else cNeck = jOBMax end
-				if bone3 and seq1 > 0 then jHand = entity:GetBonePosition(bone3).z else jHand = 36.5+(cHand-23.17)*0.8 end
-				if Abone0 and bone0 then jHN = entity:GetBonePosition(Abone0):Distance( entity:GetBonePosition(bone0) ) end
-				if bHF0 and bone3 then jHF1 = entity:GetBonePosition(bHF0):Distance( entity:GetBonePosition(bone3) ) end
-				if bHF0 and bHF1 then jHF1_F0 = entity:GetBonePosition(bHF0):Distance( entity:GetBonePosition(bHF1) ) end
+				if bone0 then cNeck = point(bone0).z else cNeck = jOBMax end
+				if bone3 and seq1 > 0 then jHand = point(bone3).z else jHand = 36.5+(cHand-23.17)*0.8 end
+				if Abone0 and bone0 then jHN = point(Abone0):Distance( point(bone0) ) end
+				if bHF0 and bone3 then jHF1 = point(bHF0):Distance( point(bone3) ) end
+				if bHF0 and bHF1 then jHF1_F0 = point(bHF0):Distance( point(bHF1) ) end
 				if Abone3 and bone1 then
-					FtUArm = entity:GetBonePosition(Abone3):Distance( entity:GetBonePosition(bone1) )
+					FtUArm = point(Abone3):Distance( point(bone1) )
 				elseif bone1 then
-					FtUArm = entity:GetBonePosition(Abone_):Distance( entity:GetBonePosition(bone1) )
+					FtUArm = point(Abone_):Distance( point(bone1) )
 				end
 				if bone0 and bone2 then
-					NiFarm = entity:GetBonePosition(bone0):Distance( entity:GetBonePosition(bone2) )
+					NiFarm = point(bone0):Distance( point(bone2) )
 				elseif ASpine and bone2 then
-					NiFarm = entity:GetBonePosition(ASpine):Distance( entity:GetBonePosition(bone2) )
+					NiFarm = point(ASpine):Distance( point(bone2) )
 				elseif bone2 then
-					NiFarm = entity:GetBonePosition(Abone_):Distance( entity:GetBonePosition(bone2) )
+					NiFarm = point(Abone_):Distance( point(bone2) )
 				end
-				j_ = entity:GetPos():Distance( entity:GetBonePosition(Abone_) )
-				if entity:LookupBone("ValveBiped.Bip01_Spine") then
-					j0 = entity:GetPos():Distance( entity:GetBonePosition(entity:LookupBone("ValveBiped.Bip01_Spine")) ) else j0 = j_
-				end
-				if entity:LookupBone("ValveBiped.Bip01_Spine1") then
-					j1 = entity:GetPos():Distance( entity:GetBonePosition(entity:LookupBone("ValveBiped.Bip01_Spine1")) ) else j1 = j_
-				end
+				j_ = origin:Distance( point(Abone_) )
+				j0 = ASpine and origin:Distance(point(ASpine)) or j_
+				j1 = ASpine1 and origin:Distance(point(ASpine1)) or j_
 				if bHead then
-					jHead = entity:GetPos():Distance( entity:GetBonePosition(bHead) )
+					jHead = origin:Distance( point(bHead) )
 				elseif bone0 then
-					jHead = entity:GetPos():Distance( entity:GetBonePosition(bone0) ) else jHead = jOBMax
+					jHead = origin:Distance( point(bone0) ) else jHead = jOBMax
 				end
 			end)
 		end
@@ -1236,7 +1267,7 @@ function A_AM.ActMod:HMX( ply ,Autclmdl )
 		,[16] = NiFarm
 		,[17] = Hand_R_L
 	}
-	if CLIENT and cNeck > 0 and jOBMax > 0 and cHand > 0 then referenceSizes[aamdl] = sizes end
+	if complete and cNeck > 0 and jOBMax > 0 and cHand > 0 then rememberSize(aamdl, sizes) end
 	return sizes
 end
 

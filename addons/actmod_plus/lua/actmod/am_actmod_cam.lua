@@ -28,15 +28,29 @@ local function AScw(ply,cmd,ymove,yattk)
 	end
 end
 
-local function VEye(ply,view,OkViw)
+local function eyePoints(ply)
+	local points = ply.ActModEyePoints
+	local model = ply:GetModel()
+	if not points or points.model ~= model then
+		points = {model = model}
+		ply.ActModEyePoints = points
+	end
+	if not points.eyes or points.eyes == 0 and CurTime() >= points.retry then
+		points.eyes = ply:LookupAttachment('eyes') or 0
+		points.retry = CurTime() + 0.25
+	end
+	return points
+end
+
+local function VEye(ply,view,OkViw,points)
 	if OkViw == true then
-		local VGeyes = ply:LookupAttachment( "eyes" )
-		local eyes = VGeyes > 0 and ply:GetAttachment(VGeyes)
+		local eyes = points.eyes and points.eyes > 0 and ply:GetAttachment(points.eyes)
 		if eyes then
 			view.origin = eyes.Pos
 			view.angles = eyes.Ang
 		else
-			local aBone = ply:LookupBone("ValveBiped.Bip01_Head1")
+			local aBone = points.head or ply:LookupBone('ValveBiped.Bip01_Head1')
+			points.head = aBone
 			if aBone then
 				local apos,aang = ply:GetBonePosition(aBone)
 				aang:RotateAroundAxis(aang:Right(), -90)
@@ -164,6 +178,14 @@ function A_AM.ActMod:CreateTauntCamera( endless ,ply ,o )
 
 	CAM.Remove = function( self ) self = nil  return end
 	CAM.ShouldDrawLocalPlayer = function( self, ply, on ) return on end
+	local cameraTrace = {
+		mask = MASK_SHOT, mins = Vector(-8,-8,-8), maxs = Vector(8,8,8), output = {},
+		filter = function(ent)
+			if ent:IsWorld() then return true end
+			local class = ent:GetClass()
+			return (class == 'prop_physics' or class == 'prop_dynamic' or class == 'prop_ragdoll') and ent:GetOwner() ~= ply
+		end
+	}
 	CAM.CalcView = function( self, view, on )
 		if ( PlayerLockAngles == nil ) then
 			PlayerLockAngles = ply:EyeAngles()
@@ -171,10 +193,12 @@ function A_AM.ActMod:CreateTauntCamera( endless ,ply ,o )
 		end
 		if !ply:Alive() then on = false end
 		if ( PlayerLockAngles == nil ) then return end
-		local aGLookAttBone = ply:LookupAttachment( "eyes" ) or ply:LookupBone("ValveBiped.Bip01_Head1")
+		local mode = GetConVarNumber('actmod_cl_setcamera')
+		local points = OkViw and eyePoints(ply)
+		local forward = CustomAngles:Forward()
 		
 		Asz = ply:GetModelScale()
-		local GAGetAPos = AGetAPos(ply)
+		local GAGetAPos = mode ~= 2 and AGetAPos(ply)
 		local TargetOrigin = view.origin
 		if (ply.ActMod_Trecamz or 0) < CurTime() and GetConVarNumber("actmod_sv_rangecam") < ply.aactmod_camzm then
 			ply.ActMod_Trecamz = CurTime() + 2
@@ -182,42 +206,43 @@ function A_AM.ActMod:CreateTauntCamera( endless ,ply ,o )
 		end
 		GCtLerp = Lerp( FrameTime() *3, GCtLerp, ply.aactmod_camzm )
 		GCtLerpZ = Lerp( FrameTime() *3, GCtLerpZ, ply.aactmod_Zamsp )
-		if GetConVarNumber("actmod_cl_setcamera") == 1 then
-			TargetOrigin = GAGetAPos + Vector(0,0,(15-GCtLerpZ)*Asz) - CustomAngles:Forward() * (100+GCtLerp)*Asz
-		elseif GetConVarNumber("actmod_cl_setcamera") == 2 then
-			TargetOrigin = view.origin + Vector(0,0,-(7+GCtLerpZ)*Asz) - CustomAngles:Forward() * (120+GCtLerp)*Asz
-		elseif GetConVarNumber("actmod_cl_setcamera") == 4 then
+		if mode == 1 then
+			TargetOrigin = GAGetAPos + Vector(0,0,(15-GCtLerpZ)*Asz) - forward * (100+GCtLerp)*Asz
+		elseif mode == 2 then
+			TargetOrigin = view.origin + Vector(0,0,-(7+GCtLerpZ)*Asz) - forward * (120+GCtLerp)*Asz
+		elseif mode == 4 then
 			local ggu = GAGetAPos + Vector(0, 0, PMaxs*0.35)
 			GatLerp = LerpVector( RealFrameTime() * math.min(math.max((ggu.z-GatLerp.z)*2,1),15), GatLerp, ggu )
 			GatLerp2 = Lerp( FrameTime() * math.min(math.max((ggu.z-GatLerp.z)*2,3),15), GatLerp2, (ggu.z-GatLerp.z)*2 )
-			TargetOrigin = GatLerp + Vector(0,0,(17+GCtLerpZ+GatLerp2*0.5)*Asz) - CustomAngles:Forward() * (120+GCtLerp+GatLerp2*0.5)*Asz
-		elseif GetConVarNumber("actmod_cl_setcamera") == 7 then
-			TargetOrigin = (view.origin + Vector(0,0,(-15-GCtLerpZ+(GAGetAPos.z/2))*Asz) - CustomAngles:Forward() * (100+GCtLerp)*Asz)
+			TargetOrigin = GatLerp + Vector(0,0,(17+GCtLerpZ+GatLerp2*0.5)*Asz) - forward * (120+GCtLerp+GatLerp2*0.5)*Asz
+		elseif mode == 7 then
+			TargetOrigin = (view.origin + Vector(0,0,(-15-GCtLerpZ+(GAGetAPos.z/2))*Asz) - forward * (100+GCtLerp)*Asz)
 		else
 			if ply:A_ActMod_CamParent() then
-				TargetOrigin = (GAGetAPos + Vector(0,0,(15-GCtLerpZ)*Asz) - CustomAngles:Forward() * (120+GCtLerp)*Asz)
+				TargetOrigin = (GAGetAPos + Vector(0,0,(15-GCtLerpZ)*Asz) - forward * (120+GCtLerp)*Asz)
 			else
-				TargetOrigin = view.origin + Vector(0,0,-(7+GCtLerpZ)*Asz) - CustomAngles:Forward() * (120+GCtLerp)*Asz
+				TargetOrigin = view.origin + Vector(0,0,-(7+GCtLerpZ)*Asz) - forward * (120+GCtLerp)*Asz
 			end
 		end
 		
-		local tr = util.TraceHull( { start = view.origin, endpos = TargetOrigin, mask = MASK_SHOT, filter = function(ent) if ent:IsWorld() or (ent:GetClass() == "prop_physics" or ent:GetClass() == "prop_dynamic" or ent:GetClass() == "prop_ragdoll") and ent:GetOwner() != ply then return true end end, mins = Vector( -8, -8, -8 ), maxs = Vector( 8, 8, 8 ) } )
+		cameraTrace.start, cameraTrace.endpos = view.origin, TargetOrigin
+		local tr = util.TraceHull(cameraTrace) or cameraTrace.output
 		TargetOrigin = tr.HitPos + tr.HitNormal
 		view.drawviewer = self:ShouldDrawLocalPlayer( ply, on )
 
 		if ( InLerp < 1 ) then
 
 			InLerp = InLerp + FrameTime() * ply:A_ActMod_CamInLerp()
-			if GetConVarNumber("actmod_cl_setcamera") == 1 then view.origin = LerpVector( 0.8, view.origin + Vector(0,0,-(15+GCtLerpZ)*Asz) - CustomAngles:Forward() * 80*Asz, TargetOrigin )
-			elseif GetConVarNumber("actmod_cl_setcamera") == 2 then view.origin = LerpVector( 0.8, view.origin + Vector(0,0,-(7+GCtLerpZ)*Asz) - CustomAngles:Forward() * 100*Asz, TargetOrigin )
-			elseif GetConVarNumber("actmod_cl_setcamera") == 4 then
+			if mode == 1 then view.origin = LerpVector( 0.8, view.origin + Vector(0,0,-(15+GCtLerpZ)*Asz) - forward * 80*Asz, TargetOrigin )
+			elseif mode == 2 then view.origin = LerpVector( 0.8, view.origin + Vector(0,0,-(7+GCtLerpZ)*Asz) - forward * 100*Asz, TargetOrigin )
+			elseif mode == 4 then
 				local aeNt = ply.actmod_aeNt or {}
 				local apcam = view.origin
-				local vForward = CustomAngles:Forward()
 				local vRight = CustomAngles:Right()
 				if not aeNt.jone then aeNt.jone = true
 					local PrevMins, PrevMaxs = ply:GetRenderBounds()
-					aeNt.GSetPs = GAGetAPos + (vForward*(PrevMins:Distance(PrevMaxs)*1.2) + Vector(0,0, (PrevMins:Distance(PrevMaxs)*0.2)))*Asz
+					local span = PrevMins:Distance(PrevMaxs)
+					aeNt.GSetPs = GAGetAPos + (forward*(span*1.2) + Vector(0,0,span*0.2))*Asz
 					aeNt.GDisCam = apcam:Distance(GAGetAPos)
 					aeNt.GCtLerp = aeNt.GSetPs
 					aeNt.PMins = PrevMins
@@ -229,25 +254,25 @@ function A_AM.ActMod:CreateTauntCamera( endless ,ply ,o )
 				local tstart = math.Clamp(CurTime()-aeNt.ttCam,0,1)
 				local angt = (math.Clamp( angs*1.2 * math.sin(CurTime() * 0.4)^5 ,-angs,angs))*tstart
 				local g2u = (math.Clamp(((apcam:Distance(GAGetAPos))-aeNt.GDisCam)*4,-adis,adis))
-				local ggu = GAGetAPos + vForward * (aeNt.PMaxs.z*1.6) + Vector(0,0, aeNt.PMaxs.z*0.35)
+				local ggu = GAGetAPos + forward * (aeNt.PMaxs.z*1.6) + Vector(0,0, aeNt.PMaxs.z*0.35)
 				if not aeNt.GCtLerp2 then aeNt.GCtLerp2 = (ggu.z-aeNt.GCtLerp.z)*2 end
 				aeNt.GCtLerp = LerpVector( RealFrameTime() * math.Clamp(g2u+(ggu.z-aeNt.GCtLerp.z)*2,1,15), aeNt.GCtLerp, ggu )
 				aeNt.GCtLerp2 = Lerp( RealFrameTime() * math.Clamp(g2u+(ggu.z-aeNt.GCtLerp.z)*2,3,15), aeNt.GCtLerp2, (ggu.z-aeNt.GCtLerp.z)*2 )
 				if not aeNt.GposyLrp then aeNt.GposyLrp = angt*2 end
-				view.origin = aeNt.GCtLerp + vForward * (aeNt.GCtLerp2-math.abs(aeNt.GposyLrp*0.2)) + vRight * (aeNt.GposyLrp) + Vector(0,0,aeNt.GCtLerp2*0.5)
+				view.origin = aeNt.GCtLerp + forward * (aeNt.GCtLerp2-math.abs(aeNt.GposyLrp*0.2)) + vRight * (aeNt.GposyLrp) + Vector(0,0,aeNt.GCtLerp2*0.5)
 				aeNt.GposyLrp = Lerp( RealFrameTime() * math.Clamp(math.abs(angt*0.05),1,15), aeNt.GposyLrp, angt*2 )
 			else
 				if ply:A_ActMod_CamParent() then
-					view.origin = LerpVector( InLerp, view.origin + Vector(0,0,-(15+GCtLerpZ)*Asz) - CustomAngles:Forward() * 80*Asz, TargetOrigin )
+					view.origin = LerpVector( InLerp, view.origin + Vector(0,0,-(15+GCtLerpZ)*Asz) - forward * 80*Asz, TargetOrigin )
 				else
-					view.origin = LerpVector( InLerp, view.origin + Vector(0,0,-(7+GCtLerpZ)*Asz) - CustomAngles:Forward() * 100*Asz, TargetOrigin )
+					view.origin = LerpVector( InLerp, view.origin + Vector(0,0,-(7+GCtLerpZ)*Asz) - forward * 100*Asz, TargetOrigin )
 				end
 			end
 			CustomPos2 = Vector(view.origin.x,view.origin.y,view.origin.z)
 			CustomAngles2 = Angle(CustomAngles.p,CustomAngles.y,0)
 			view.angles = CustomAngles
 			if ( ply:Alive() || IsValid( ply:GetViewEntity() ) || ply:GetViewEntity() != ply ) then
-				VEye(ply,view,OkViw)
+				VEye(ply,view,OkViw,points)
 				ply.actmod_cl_tabPosAng = {view.origin,view.angles}
 				return view
 			end
@@ -255,7 +280,8 @@ function A_AM.ActMod:CreateTauntCamera( endless ,ply ,o )
 		end
 
 		
-		if GetConVarNumber("actmod_cl_smshcam_on") ~= 4 and GetConVarNumber("actmod_cl_smshcam_on") > 0 and not (OkViw == true and aGLookAttBone ) then
+		local smooth = GetConVarNumber('actmod_cl_smshcam_on')
+		if smooth ~= 4 and smooth > 0 and not OkViw then
 			local camsp = GetConVarNumber("actmod_cl_smshcam_sp")
 			CustomPos2 = LerpVector( FrameTime() * (camsp+math.Clamp(-15+math.abs(TargetOrigin:Distance(CustomPos2))*0.1,0,5)), CustomPos2, TargetOrigin )
 			CustomAngles2.p = Lerp( FrameTime() * (camsp+1+math.Clamp(-13+math.abs(CustomAngles2.p - CustomAngles.p)*0.1,0,5)), CustomAngles2.p, CustomAngles.p )
@@ -269,7 +295,7 @@ function A_AM.ActMod:CreateTauntCamera( endless ,ply ,o )
 			view.origin = TargetOrigin
 			view.angles = CustomAngles
 		end
-		VEye(ply,view,OkViw)
+		VEye(ply,view,OkViw,points)
 		ply.actmod_cl_tabPosAng = {view.origin,view.angles}
 		return view
 	end
