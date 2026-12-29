@@ -1,4 +1,4 @@
-TOOL.Category = "Dance Partner"
+TOOL.Category = "ActMod+"
 TOOL.Name = "Dance Partner"
 TOOL.Command = nil
 TOOL.ConfigName = ""
@@ -11,7 +11,7 @@ TOOL.ClientConVar = {
 if CLIENT then
     language.Add("tool.dance_partner.name", "Dance Partner")
     language.Add("tool.dance_partner.desc", "Создаёт и настраивает неподвижного партнёра для синхронного танца")
-    language.Add("tool.dance_partner.0", "ЛКМ: создать или настроить персонажа. E: управлять всеми. Shift+E: отключить всех.")
+    language.Add("tool.dance_partner.0", "ЛКМ: создать или настроить персонажа. E: подключить свободных. Shift+E: отключить своих.")
 end
 
 local function toolValues(tool)
@@ -66,5 +66,5 @@ function TOOL.BuildCPanel(panel)
     panel:Help("Создайте персонажа ЛКМ. По умолчанию это лысый Кляйнер. Введите путь к любой установленной player model и направление.")
     panel:TextEntry("Путь к модели", "dance_partner_model")
     panel:NumSlider("Поворот (yaw)", "dance_partner_yaw", -180, 180, 0)
-    panel:Help("Нажмите E на любом персонаже, чтобы синхронизировать всех Dance Partner с собой, затем запустите танец ActMod. Shift+E отключает всех.")
+    panel:Help("Нажмите E на любом партнёре, чтобы подключить всех свободных, затем запустите танец ActMod. Shift+E отключает ваших партнёров.")
 end

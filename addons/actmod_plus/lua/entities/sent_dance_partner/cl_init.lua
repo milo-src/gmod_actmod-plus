@@ -1,120 +1,118 @@
 include("shared.lua")
 
-local LAST_GESTURE_LAYER = 14
+local function matchSequence(partner, leader, sequence)
+    if not sequence or sequence < 0 then return end
+    local name = leader:GetSequenceName(sequence)
+    if not name or name == "" then return end
 
-local function actModAvailable()
-    return A_AM and A_AM.ActMod and isfunction(A_AM.ActMod.AA_AddModel)
+    local target = partner:LookupSequence(name)
+    if target and target >= 0 then return target end
 end
 
-local function sequenceName(ent, sequence)
-    if not sequence or sequence < 0 then return nil end
-
-    local name = ent:GetSequenceName(sequence)
-    if not name or name == "" then return nil end
-    return name
+function ENT:ResetMirror()
+    self:ClearActModProps()
+    for slot in pairs(self.LastLayerSequences or {}) do
+        if self:IsValidLayer(slot) then self:SetLayerWeight(slot, 0) end
+    end
+    self.LastLayerSequences = {}
+    self.MirrorLeader = nil
+    self.LastMirrorModel = self:GetModel()
+    self.IdleSequence = self:LookupSequence("idle_all_01")
+    if self.IdleSequence < 0 then self.IdleSequence = 0 end
+    self:SetSequence(self.IdleSequence)
+    self:SetCycle(0)
+    self:SetPlaybackRate(0)
 end
 
--- ActMod uses the player's model animation system. Mirroring both the main
--- sequence and gesture layers lets this work with full-body dances as well as
--- packs that use animation overlays, without calling private ActMod code.
 function ENT:MirrorLeaderAnimation(leader)
-    if self.LastMirrorModel ~= self:GetModel() then
-        self.LastMirrorModel = self:GetModel()
-        self.LastMainSequence = nil
-        self.LastLayerSequences = {}
-    end
+    local target = matchSequence(self, leader, leader:GetSequence())
+    local sequence = target or self.IdleSequence
+    if self:GetSequence() ~= sequence then self:SetSequence(sequence) end
+    self:SetCycle(target and leader:GetCycle() or 0)
+    self:SetPlaybackRate(target and leader:GetPlaybackRate() or 0)
 
-    local sourceSequence = leader:GetSequence()
-    local name = sequenceName(leader, sourceSequence)
-
-    if name then
-        local targetSequence = self:LookupSequence(name)
-        if targetSequence and targetSequence >= 0 then
-            if self.LastMainSequence ~= targetSequence then
-                self:SetSequence(targetSequence)
-                self.LastMainSequence = targetSequence
+    -- Only read active player gesture slots. Sequence IDs differ between models.
+    for slot = GESTURE_SLOT_ATTACK_AND_RELOAD, GESTURE_SLOT_CUSTOM do
+        local weight = leader:IsValidLayer(slot) and leader:GetLayerWeight(slot) or 0
+        local layer = weight > 0 and matchSequence(self, leader, leader:GetLayerSequence(slot))
+        if layer and self:IsValidLayer(slot) then
+            if self.LastLayerSequences[slot] ~= layer or self:GetLayerSequence(slot) ~= layer then
+                self:SetLayerSequence(slot, layer)
+                self.LastLayerSequences[slot] = layer
             end
-
-            self:SetCycle(leader:GetCycle())
-            self:SetPlaybackRate(leader:GetPlaybackRate())
+            self:SetLayerCycle(slot, leader:GetLayerCycle(slot))
+            self:SetLayerWeight(slot, weight)
+            self:SetLayerPlaybackRate(slot, leader:GetLayerPlaybackRate(slot))
+        elseif self.LastLayerSequences[slot] then
+            if self:IsValidLayer(slot) then self:SetLayerWeight(slot, 0) end
+            self.LastLayerSequences[slot] = nil
         end
     end
-
-    for layer = 0, LAST_GESTURE_LAYER do
-        local sourceLayer = leader:GetLayerSequence(layer)
-        local layerName = sequenceName(leader, sourceLayer)
-
-        if layerName then
-            local targetLayer = self:LookupSequence(layerName)
-            if targetLayer and targetLayer >= 0 then
-                if self.LastLayerSequences == nil then self.LastLayerSequences = {} end
-                if self.LastLayerSequences[layer] ~= targetLayer then
-                    self:SetLayerSequence(layer, targetLayer)
-                    self.LastLayerSequences[layer] = targetLayer
-                end
-
-                self:SetLayerCycle(layer, leader:GetLayerCycle(layer))
-                self:SetLayerWeight(layer, leader:GetLayerWeight(layer))
-                self:SetLayerPlaybackRate(layer, leader:GetLayerPlaybackRate(layer))
-            end
-        elseif self.LastLayerSequences and self.LastLayerSequences[layer] then
-            -- Do not leave an old gesture frozen on the partner after it ends.
-            self:SetLayerWeight(layer, 0)
-            self.LastLayerSequences[layer] = nil
-        end
-    end
+    return target ~= nil
 end
 
--- ActMod creates held/stage props as clientside models on Player entities, then
--- draws them from PostPlayerDraw. A scripted entity never enters that hook, so
--- we create equivalent models for the partner and render them here instead.
+local function removeProp(partner, slot)
+    local copy = partner["AAct_mdl" .. slot]
+    if IsValid(copy) then copy:Remove() end
+    partner["AAct_mdl" .. slot] = nil
+    partner["AAct_Tmdl" .. slot] = nil
+end
+
 function ENT:ClearActModProps()
-    local hasProps = self.LastPropDance ~= nil
-    if not hasProps then
-        for index = 1, 4 do
-            if IsValid(self["AAct_mdl" .. index]) then
-                hasProps = true
-                break
-            end
-        end
-    end
-    if not hasProps then return end
+    for slot = 1, 4 do removeProp(self, slot) end
+    self.LastPropDance = nil
+    self.FailedDrawScript = nil
+    self.actmod_cl_TmpDtEf = nil
+end
 
-    if actModAvailable() and isfunction(A_AM.ActMod.RemoveCrMdl) then
-        A_AM.ActMod:RemoveCrMdl(self, "*")
-    else
-        for index = 1, 4 do
-            local field = "AAct_mdl" .. index
-            if IsValid(self[field]) then self[field]:Remove() end
-            self[field] = nil
-            self["AAct_Tmdl" .. index] = nil
-        end
+-- ActMod already owns the timers, effects and prop state on the player.
+-- Mirror the live client models, including late spawns and mid-dance removals.
+local function syncProp(partner, leader, slot)
+    local key = "AAct_mdl" .. slot
+    local source, copy = leader[key], partner[key]
+    local params = leader["AAct_Tmdl" .. slot]
+    if not IsValid(source) or not istable(params) then
+        if copy then removeProp(partner, slot) end
+        return
     end
 
-    if actModAvailable() and isfunction(A_AM.ActMod.AA_RemoveAdd) then
-        A_AM.ActMod:AA_RemoveAdd(self, true)
+    if not IsValid(copy) or copy.SourceProp ~= source or copy:GetModel() ~= source:GetModel() then
+        removeProp(partner, slot)
+        copy = ClientsideModel(source:GetModel(), RENDERGROUP_BOTH)
+        if not IsValid(copy) then return end
+        copy:SetNoDraw(true)
+        copy.SourceProp = source
+        partner[key] = copy
     end
 
-    self.LastPropDance = ""
+    -- Keep mutable script state separate from the leader's tables.
+    if copy.SourceParams ~= params then
+        copy.SourceParams = params
+        partner["AAct_Tmdl" .. slot] = table.Copy(params)
+    end
+    local offsets = partner["AAct_Tmdl" .. slot]
+    offsets.size, offsets.Blend = params.size, params.Blend
+    copy.tHide = source.tHide
+    if copy.tHide then return end
+    if copy:GetMaterial() ~= source:GetMaterial() then copy:SetMaterial(source:GetMaterial()) end
+    if copy:GetSkin() ~= source:GetSkin() then copy:SetSkin(source:GetSkin()) end
+    for group = 0, source:GetNumBodyGroups() - 1 do
+        local value = source:GetBodygroup(group)
+        if copy:GetBodygroup(group) ~= value then copy:SetBodygroup(group, value) end
+    end
+    if copy:GetSequence() ~= source:GetSequence() then copy:SetSequence(source:GetSequence()) end
+    copy:SetCycle(source:GetCycle())
+    copy:SetPlaybackRate(source:GetPlaybackRate())
 end
 
 function ENT:SyncActModProps(leader)
-    local dance = ""
-    if leader:GetNWBool("A_AM.ActMod.IsAct", false) then
-        dance = leader:GetNWString("A_ActMod.TmpDir", "")
-        if dance == "" then dance = leader:GetNWString("A_ActMod.Dir", "") end
+    local dance = leader:GetNWString("A_ActMod.TmpDir", "")
+    if dance == "" then dance = leader:GetNWString("A_ActMod.Dir", "") end
+    if self.LastPropDance ~= dance then
+        self:ClearActModProps()
+        self.LastPropDance = dance
     end
-
-    if dance == self.LastPropDance then return end
-
-    self:ClearActModProps()
-    self.LastPropDance = dance
-    if dance == "" or not actModAvailable() then return end
-
-    -- AA_AddModel is ActMod's own prop factory. It supports non-player
-    -- entities, but ActMod does not normally call it for scripted entities.
-    local ok = pcall(A_AM.ActMod.AA_AddModel, A_AM.ActMod, self, dance)
-    if not ok then self.LastPropDance = "" end
+    for slot = 1, 4 do syncProp(self, leader, slot) end
 end
 
 local function propNumber(params, key, fallback)
@@ -124,7 +122,7 @@ local function propNumber(params, key, fallback)
 end
 
 function ENT:DrawActModProp(model, params)
-    if not IsValid(model) or not istable(params) then return end
+    if not IsValid(model) or model.tHide or not istable(params) then return end
 
     local attachmentType = propNumber(params, "TypAtta", -1)
     local pos = params["pos"] or Vector()
@@ -139,7 +137,7 @@ function ENT:DrawActModProp(model, params)
 
     if attachmentType == 1 then
         local attachmentID = self:LookupAttachment(params["attm"])
-        local attachment = attachmentID and self:GetAttachment(attachmentID)
+        local attachment = attachmentID and attachmentID > 0 and self:GetAttachment(attachmentID)
         if not attachment then return end
         renderPos, renderAng = attachment.Pos, attachment.Ang
         renderPos = renderPos + renderAng:Forward() * forwardOffset + renderAng:Right() * rightOffset + renderAng:Up() * upOffset
@@ -176,7 +174,7 @@ function ENT:DrawActModProp(model, params)
         local scale = attachmentType == 3 and self:GetModelScale() or 1
         renderPos = bonePos + renderAng:Forward() * forwardOffset * scale + renderAng:Right() * rightOffset * scale + renderAng:Up() * upOffset * scale
     else
-        renderAng = self:GetRenderAngles() + ang
+        renderAng = (self:GetRenderAngles() or self:GetAngles()) + ang
         renderAng:RotateAroundAxis(renderAng:Forward(), pitch)
         renderAng:RotateAroundAxis(renderAng:Right(), yaw)
         renderAng:RotateAroundAxis(renderAng:Up(), roll)
@@ -193,11 +191,18 @@ function ENT:DrawActModProp(model, params)
     model:SetModelScale(size * self:GetModelScale(), 0)
     model:SetupBones()
 
-    if params["SColor"] then render.SetColorModulation(params["SColor"][1], params["SColor"][2], params["SColor"][3]) end
-    if params["Blend"] then render.SetBlend(params["Blend"]) end
-    if not model.tHide then model:DrawModel() end
-    if params["SColor"] then render.SetColorModulation(1, 1, 1) end
-    if params["Blend"] then render.SetBlend(1) end
+    local r, g, b, blend
+    if params.SColor then
+        r, g, b = render.GetColorModulation()
+        render.SetColorModulation(params.SColor[1], params.SColor[2], params.SColor[3])
+    end
+    if params.Blend then
+        blend = render.GetBlend()
+        render.SetBlend(params.Blend)
+    end
+    model:DrawModel()
+    if r then render.SetColorModulation(r, g, b) end
+    if blend then render.SetBlend(blend) end
     model:SetRenderOrigin()
     model:SetRenderAngles()
 end
@@ -207,36 +212,43 @@ function ENT:DrawActModProps()
         self:DrawActModProp(self["AAct_mdl" .. index], self["AAct_Tmdl" .. index])
     end
 
-    -- A few ActMod dances animate their props beyond simple bone attachment.
-    -- Those optional scripts are called defensively so one custom pack cannot
-    -- prevent the base character or other props from rendering.
-    if self.LastPropDance and actModAvailable() and istable(A_AM.ActMod.AdScrptPDraw) then
-        local script = A_AM.ActMod.AdScrptPDraw[self.LastPropDance]
-        if isfunction(script) then
-            pcall(script, self, self:GetCycle(), self.AAct_mdl1, self.AAct_mdl2, self.AAct_mdl3, self.AAct_mdl4)
+    local scripts = A_AM and A_AM.ActMod and A_AM.ActMod.AdScrptPDraw
+    local script = scripts and scripts[self.LastPropDance]
+    if isfunction(script) and self.FailedDrawScript ~= script then
+        local ok, err = pcall(script, self, self:GetCycle(), self.AAct_mdl1, self.AAct_mdl2, self.AAct_mdl3, self.AAct_mdl4)
+        if not ok then
+            self.FailedDrawScript = script
+            ErrorNoHalt("[ActMod+] Dance Partner: " .. tostring(err) .. "\n")
         end
     end
 end
 
 function ENT:Think()
     local leader = self:GetDanceLeader()
-    if IsValid(leader) then
-        self:MirrorLeaderAnimation(leader)
-        self:SyncActModProps(leader)
-    else
-        if self.LastPropDance and self.LastPropDance ~= "" then self:ClearActModProps() end
-        self.LastMainSequence = nil
-        self.LastLayerSequences = nil
-        self.LastMirrorModel = nil
+    if not IsValid(leader) or not leader:IsPlayer() or not leader:Alive() or leader:IsDormant() then
+        leader = nil
+    end
+
+    if self.MirrorLeader ~= leader or self.LastMirrorModel ~= self:GetModel() then
+        self:ResetMirror()
+        self.MirrorLeader = leader
+    end
+    if leader then
+        local matched = self:MirrorLeaderAnimation(leader)
+        if matched and leader:GetNWBool("A_AM.ActMod.IsAct", false) then
+            self:SyncActModProps(leader)
+        elseif self.LastPropDance then
+            self:ClearActModProps()
+        end
     end
 
     self:SetNextClientThink(CurTime())
     return true
 end
 
-function ENT:Draw()
-    self:DrawModel()
-    self:DrawActModProps()
+function ENT:Draw(flags)
+    self:DrawModel(flags)
+    if self.LastPropDance then self:DrawActModProps() end
 end
 
 function ENT:OnRemove()

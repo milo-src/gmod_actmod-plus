@@ -16,7 +16,22 @@ function ENT:Initialize()
         phys:EnableMotion(false)
         phys:Wake()
     end
+end
 
+-- Player gesture slots are reserved by the engine. A base_anim needs its own
+-- overlays before the client can copy a gesture into the corresponding slot.
+function ENT:PrepareGestureLayers()
+    if self:GetSequenceCount() == 0 then return end
+    local idle = self:LookupSequence("idle_all_01")
+    if idle < 0 then idle = 0 end
+    for slot = GESTURE_SLOT_ATTACK_AND_RELOAD, GESTURE_SLOT_CUSTOM do
+        if not self:IsValidLayer(slot) then
+            local layer = self:AddLayeredSequence(idle, slot)
+            if not layer or layer < 0 then break end
+            self:SetLayerPlaybackRate(layer, 0)
+            self:SetLayerWeight(layer, 0)
+        end
+    end
 end
 
 -- Called by the toolgun. Keeping all validation on the server prevents clients
@@ -42,6 +57,7 @@ function ENT:ApplySettings(ply, model, yaw)
 
     self:SetModel(model)
     self:SetAngles(Angle(0, yaw, 0))
+    if IsValid(self:GetDanceLeader()) then self:PrepareGestureLayers() end
 
     return true
 end
@@ -51,20 +67,24 @@ function ENT:Use(activator)
     if (self.NextUse or 0) > CurTime() then return end
     self.NextUse = CurTime() + 0.35
 
-    -- One interaction controls the whole troupe. This makes it possible to
-    -- start a synchronized dance with any number of placed partners at once.
-    local unlink = activator:KeyDown(IN_WALK)
+    -- Shift is +speed. Keep +walk working for existing binds.
+    local unlink = activator:KeyDown(IN_SPEED) or activator:KeyDown(IN_WALK)
     local count = 0
     for _, partner in ipairs(ents.FindByClass(DancePartner.EntityClass)) do
         if IsValid(partner) then
-            partner:SetDanceLeader(unlink and NULL or activator)
-            count = count + 1
+            local leader = partner:GetDanceLeader()
+            -- Do not take over another player's active troupe.
+            if leader == activator or (not unlink and not IsValid(leader)) then
+                if not unlink then partner:PrepareGestureLayers() end
+                partner:SetDanceLeader(unlink and NULL or activator)
+                count = count + 1
+            end
         end
     end
 
     if unlink then
-        activator:ChatPrint("Dance Partner: синхронизация отключена у всех персонажей (" .. count .. ").")
+        activator:ChatPrint("Dance Partner: отключено персонажей — " .. count .. ".")
     else
-        activator:ChatPrint("Dance Partner: все персонажи синхронизированы с вами (" .. count .. "). Используйте танец ActMod.")
+        activator:ChatPrint("Dance Partner: с вами синхронизировано персонажей — " .. count .. ". Используйте танец ActMod.")
     end
 end
