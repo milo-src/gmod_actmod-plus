@@ -34,6 +34,20 @@ function A_AM.ActMod:ReTast_Seq_restuo(clnt,ttrue,hidea)
 	end
 
 	A_AM.ActMod.GetMSS_Tab = A_AM.ActMod:aRSeq()
+	local mounted = A_AM.ActMod.GetMSS_Tab
+	-- Animation bases supplied by other addons may mount just after map start.
+	if not clnt and not hidea and (mounted.GetMDLSeq_AM4 ~= 2 or mounted.GetPackAnimV ~= 2) then
+		timer.Create("AA_CheckLateMount", 1, 1, function()
+			A_AM.ActMod.GetMSS_Tab = A_AM.ActMod:aRSeq()
+			for _, pl in player.Iterator() do
+				if IsValid(pl) and pl.ActMod_Table_Ply and not pl:IsBot() then
+					net.Start("A_AM.ActMod.SvToCl_Tab")
+					net.WriteTable({"SetTCl_MountedSV", A_AM.ActMod.GetMSS_Tab})
+					net.Send(pl)
+				end
+			end
+		end)
+	end
 
 	timer.Simple(0.1, function()
 	timer.Simple(0.2, function()
@@ -412,11 +426,11 @@ function A_AM.ActMod:APlayerInitial(ply,tim)
 	ply:SetNWInt("A_ActMod_cl_SysAM_Time",0)
 	ply:SetNWBool( "A_AM.ActMod.OnHimself", false )
 	ply:SetNWVector( "ply.AGSped_vel", Vector(0,0,0) )
-	timer.Create("AA_PlayerInitialSpawn",tim or 4,1,function()
+	timer.Create("AA_PlayerInitialSpawn_" .. ply:EntIndex(),tim or 4,1,function()
 		if IsValid(ply) and !ply:IsBot() then
 			local ttx = ""
 			if ply:IsListenServerHost() then ttx = "isHost" end
-			net.Start( "A_AM.ActMod.SvToCl_Tab" ) net.WriteTable( {"SvToCl_restuo",ttx} ) net.Send(ply)
+			net.Start( "A_AM.ActMod.SvToCl_Tab" ) net.WriteTable( {"SvToCl_restuo",ttx,A_AM.ActMod.GetMSS_Tab} ) net.Send(ply)
 		end
 	end)
 end

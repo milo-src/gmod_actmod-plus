@@ -369,20 +369,14 @@ function A_AM.ActMod:aRSeq()
 		ActEntDemo:SetModel(GMdl)
 	end
 	local function Tast_Seq_restuo(sstr)
-		if IsValid(ActEntDemo) then
-			local seq = ActEntDemo:LookupSequence( sstr )
-			if seq <= 0 then
-				ActEntDemo:ResetSequence(ActEntDemo:LookupSequence(sstr))
-				local GetSeq_EACT = ActEntDemo:GetSequenceInfo( ActEntDemo:GetSequence() ).label
-				return GetSeq_EACT == sstr
-			else
-				return true
-			end
-		else
-			return false
-		end
+		if not IsValid(ActEntDemo) then return false end
+		local seq = ActEntDemo:LookupSequence(sstr)
+		if seq > 0 then return true end
+		if seq < 0 then return false end
+		local info = ActEntDemo:GetSequenceInfo(seq)
+		return info and info.label == sstr
 	end
-	
+
 	local amTab = {
 		["GetMDLSeq_AM4"] = {"models/m_anm_am4.mdl","am4_enabled"}
 		,["GetMDLSeq_Dyn"] = {"models/player/wiltos/anim_dynamic_maleptr.mdl","_dynamic_wiltos_enabled_"}
@@ -534,47 +528,27 @@ function A_AM.ActMod:FHTxt( str )
 	return str
 end
 
-function A_AM.ActMod:GetEmoIcn( aN , A_0 )
-	local aAutR = GetConVarNumber("actmod_cl_autoreimg") > 0
-	if A_AM.ActMod.LuaVgi then
-		local ActojiData_1,ActojiData_2
-		if isstring(A_0) then
-			local AMl1 = A_AM.ActMod:RIPng(A_0)
-			local AMl2 = A_AM.ActMod:RIPng(A_AM.ActMod.AGetDitN[aN])
-			if aAutR and AMl1 ~= "" and AMl2 ~= "" and Material(AMl1, "noclamp smooth"):IsError() then
-				ActojiData_1 = Material(AMl2, "noclamp smooth")
-				ActojiData_2 = A_AM.ActMod.AGetDitN[aN]
-				local AMl = A_AM.ActMod:RIPng(ActojiData_2)
-				if ActojiData_2 and AMl ~= "" and not Material(AMl, "noclamp smooth"):IsError() then
-					A_AM.ActMod:ReAddEmts("savemots",{A_AM.ActMod:ActojTyp(aN),A_AM.ActMod.aNTyp[aN],ActojiData_2},nil,function(t,g) A_AM.ActMod:RCFi(t,g) end)
-				end
-				return {ActojiData_1,ActojiData_2,AMl2}
-			else
-				local AMlr = A_AM.ActMod:RIPng(A_0)
-				if AMlr ~= "" and (not aAutR or not Material(AMlr, "noclamp smooth"):IsError()) then
-					ActojiData_1 = Material(AMlr, "noclamp smooth")
-					ActojiData_2 = A_0
-					return {ActojiData_1,ActojiData_2,AMlr}
-				else
-					A_AM.ActMod:GetEmoIcn( aN )
-				end
-			end
-		else
-			local AMlr = A_AM.ActMod:RIPng(A_AM.ActMod.AGetDitN[aN])
-			if AMlr ~= "" and not Material(AMlr, "noclamp smooth"):IsError() then
-				ActojiData_1 = Material(AMlr, "noclamp smooth")
-				ActojiData_2 = A_AM.ActMod.AGetDitN[aN]
-				local AMl = A_AM.ActMod:RIPng(ActojiData_2)
-				if ActojiData_2 and not Material(AMl, "noclamp smooth"):IsError() then
-					A_AM.ActMod:ReAddEmts("savemots",{A_AM.ActMod:ActojTyp(aN),A_AM.ActMod.aNTyp[aN],ActojiData_2},nil,function(t,g) A_AM.ActMod:RCFi(t,g) end)
-				end
-				return {ActojiData_1,ActojiData_2,AMlr}
-			end
-		end
-	else
-		local AMlr = A_AM.ActMod.Settings["IconsActs"] .."/reference.png"
-		return {Material(AMlr, "noclamp smooth"),"reference.png",AMlr}
+function A_AM.ActMod:GetEmoIcn(slot, saved)
+	if not self.LuaVgi then
+		local path = self.Settings.IconsActs .. "/reference.png"
+		return {Material(path, "noclamp smooth"), "reference.png", path}
 	end
+
+	if isstring(saved) then
+		local path = self:RIPng(saved)
+		local mat = Material(path, "noclamp smooth")
+		if GetConVarNumber("actmod_cl_autoreimg") <= 0 or not mat:IsError() then
+			return {mat, saved, path}
+		end
+	end
+
+	local fallback = self.AGetDitN[slot]
+	if not fallback then return end
+	local path = self:RIPng(fallback)
+	local mat = Material(path, "noclamp smooth")
+	if mat:IsError() then return end
+	self:ReAddEmts("savemots", {self:ActojTyp(slot), self.aNTyp[slot], fallback}, nil, function(t,g) self:RCFi(t,g) end)
+	return {mat, fallback, path}
 end
 
 function A_AM.ActMod:TrgmaNams( txt )
@@ -658,12 +632,12 @@ function A_AM.ActMod:StartSutEp(ttr)
 	if CLIENT then LocalPlayer().AA_GThinktOne = nil end
 	if A_AM.ActMod.LuaBas == true and A_AM.ActMod.LuaHok == true then
 		if SERVER and (ttr == 0 or ttr == 3 or ttr == 4) then
-			timer.Simple(0.1, function() A_AM.ActMod:ReTast_Seq_restuo() end)
+			A_AM.ActMod:ReTast_Seq_restuo()
 		end
 		if ttr == 0 or ttr == 1 or ttr == 3 or ttr == 4 then
 			A_AM.ActMod:RemoveAllhook()
-			timer.Create("A_AM_ActModSutp",0.3,1,function()
-				if ttr == 0 or ttr == 3 or ttr == 4 then A_AM.ActMod:ReSutEp(true) else A_AM.ActMod:ReSutEp() end
+			timer.Create("A_AM_ActModSutp",ttr == 0 and 0 or 0.3,1,function()
+				if ttr == 0 or ttr == 3 or ttr == 4 then A_AM.ActMod:ReSutEp(true, ttr == 0) else A_AM.ActMod:ReSutEp() end
 			end)
 		end
 	end
@@ -703,14 +677,14 @@ function A_AM.ActMod:GetInfAddon(idW,Tty,prin)
 	end
 	return ok
 end
-function A_AM.ActMod:ReSutEp(ttr)
+function A_AM.ActMod:ReSutEp(ttr, initial)
 	if timer.Exists( "A_AM_ActModSutp" ) then timer.Remove( "A_AM_ActModSutp" ) end
 	if timer.Exists( "A_AM_ActModSutp2" ) then timer.Remove( "A_AM_ActModSutp2" ) end
 	if timer.Exists( "A_AM_ActModSutp3" ) then timer.Remove( "A_AM_ActModSutp3" ) end
 	if timer.Exists( "A_AM_ActModShck" ) then timer.Remove( "A_AM_ActModShck" ) end
 	if CLIENT then LocalPlayer().Aa_TimeFiledLod = CurTime() + 30 end
 	if ttr then
-		timer.Create("A_AM_ActModSutp2",0.3,1,function()
+		timer.Create("A_AM_ActModSutp2",initial and 0 or 0.3,1,function()
 			if A_AM.ActMod.LuaHok == true then
 				A_AM.ActMod:Setuphook()
 			end
@@ -859,9 +833,11 @@ local function A_aAMRCh()
 		A_AM.ActMod.GFilsz["RCgFg"] = "True"
 		A_AM.ActMod.GFilsz["bTActO"] = AG_RetChfg("b_GTabActO") == 29350 and "True" or "False"
 		A_AM.ActMod.GFilsz["bTSond"] = AG_RetChfg("b_HaseTablSounds") == 31307 and "True" or "False"
-		A_AM.ActMod.GFilsz["aTActO"] = AG_RetChfg("a_GTabActO") == A_AM.ActMod:CalcTabS(A_AM.ActMod.GTabActO) and (A_AM.ActMod:CalcTabS(A_AM.ActMod.GTabActO) - AG_RetChfg("m_GTabActO")) == AG_RetChfg("b_GTabActO") and "True" or "False"
+		local actSize = A_AM.ActMod:CalcTabS(A_AM.ActMod.GTabActO)
+		A_AM.ActMod.GFilsz["aTActO"] = AG_RetChfg("a_GTabActO") == actSize and (actSize - AG_RetChfg("m_GTabActO")) == AG_RetChfg("b_GTabActO") and "True" or "False"
 		if CLIENT then
-			A_AM.ActMod.GFilsz["aTSond"] = AG_RetChfg("a_HaseTablSounds") == A_AM.ActMod:CalcTabS(A_AM.ActMod.HaseTablSounds) and (A_AM.ActMod:CalcTabS(A_AM.ActMod.HaseTablSounds) - AG_RetChfg("m_HaseTablSounds")) == AG_RetChfg("b_HaseTablSounds") and "True" or "False"
+			local soundSize = A_AM.ActMod:CalcTabS(A_AM.ActMod.HaseTablSounds)
+			A_AM.ActMod.GFilsz["aTSond"] = AG_RetChfg("a_HaseTablSounds") == soundSize and (soundSize - AG_RetChfg("m_HaseTablSounds")) == AG_RetChfg("b_HaseTablSounds") and "True" or "False"
 			if istable(A_AM.ActMod.AdScrpt) then
 				A_AM.ActMod.GFilsz["aATSct"] = ((A_AM.ActMod:CalcTabS(A_AM.ActMod.AdScrpt) + AG_RetChfg("b_AdScrpt")) - AG_RetChfg("a_AdScrpt")) == AG_RetChfg("b_AdScrpt") and "True" or "False"
 			end
@@ -948,14 +924,21 @@ if A_AM.ActMod.SetChfg or not A_AM.ActMod.OneSutep then SetChfg() end
 function A_AM.ActMod:ARTmrRCh()
 	timer.Create("A_AM_RetChfg",520,0,function() A_AM.ActMod:RetChfg() end)
 end
-timer.Create("A_AM_Stup",2,1,function() timer.Create("A_AM_Stup",1,1,function() timer.Create("A_AM_Stup",1,1,function()
-	A_AM.ActMod.SetChfg = true SetChfg()
-	if timer.Exists( "A_AM_RetChfg" ) then timer.Remove( "A_AM_RetChfg" ) end
-timer.Create("A_AM_Stup",2,1,function() timer.Create("A_AM_Stup",1,1,function()
-	A_AMaRetChfg() -- A_AM.ActMod:RetChfg()
-	A_AM.ActMod:ARTmrRCh()
-end) end) end) end) end)
-
+-- Keep the early AddCSLuaFile pass above. Initialize once the world is available.
+local function StartModules()
+	if A_AM.ActMod.SetChfg then return end
+	if CLIENT and not IsValid(LocalPlayer()) then return end
+	timer.Remove("A_AM_Stup")
+	A_AM.ActMod.SetChfg = true
+	SetChfg()
+	timer.Create("A_AM_Verify", 3, 1, function()
+		A_AMaRetChfg()
+		A_AM.ActMod:ARTmrRCh()
+	end)
+end
+hook.Add("InitPostEntity", "ActMod_StartModules", StartModules)
+-- Also support Lua refresh after InitPostEntity has already fired.
+timer.Create("A_AM_Stup", 0, 0, StartModules)
 
 local function fUt(v,s)
 	local S1 = false
@@ -1025,6 +1008,7 @@ if SERVER then
 	
 	concommand.Add("ianitactastp", function(ply, cmd, args)
 		if not ply or not IsValid(ply) or not ply:IsPlayer() then return end
+		StartModules()
 		if args and args[1] and args[1] == "ok" then
 			if timer.Exists( "Aa_Aatup_SandOK"..ply:EntIndex() ) then timer.Remove( "Aa_Aatup_SandOK"..ply:EntIndex() ) end
 		elseif not A_AM or not A_AM.ActMod or not A_AM.ActMod.DidInitPostE then
@@ -1033,7 +1017,7 @@ if SERVER then
 				ply:SetNWBool("A_ActMod_cl_Effects",true)
 				ply:SetNWInt("A_ActMod_cl_Loop",2)
 				A_AM.ActMod.DidInitPostE = true
-				A_AM.ActMod:APlayerInitial(ply,0.3)
+				A_AM.ActMod:APlayerInitial(ply,0)
 				ply:ConCommand("actmod_suc SToC_aya 0\n")
 				timer.Create("Aa_Aatup_SandOK"..ply:EntIndex(),5,5,function() if IsValid(ply) then ply:ConCommand("actmod_suc SToC_aya 0\n") end end)
 				timer.Create("Aa_Aatup_OKOK"..ply:EntIndex(),15,1,function() if IsValid(ply) then ply:SetNWBool("ActMod_Ply_IsReady",true) end end)
@@ -1041,7 +1025,7 @@ if SERVER then
 			end
 		else
 			if A_AM and A_AM.ActMod then
-				A_AM.ActMod:APlayerInitial(ply,0.3)
+				A_AM.ActMod:APlayerInitial(ply,0)
 				ply:ConCommand("actmod_suc SToC_aya andS\n")
 				timer.Create("Aa_Aatup_SandOK"..ply:EntIndex(),5,5,function() if IsValid(ply) then ply:ConCommand("actmod_suc SToC_aya andS\n") end end)
 				timer.Create("Aa_Aatup_OKOK"..ply:EntIndex(),15,1,function() if IsValid(ply) then ply:SetNWBool("ActMod_Ply_IsReady",true) end end)
@@ -1067,22 +1051,21 @@ if CLIENT then
 	end )
 	
 	hook.Add("InitPostEntity", "ActMod_StLocalP", function()
-		timer.Create("Aa_0Aatup",3,1,function() timer.Create("Aa_0Aatup",2,1,function() timer.Create("Aa_0Aatup",5,5,function()
-			if IsValid(LocalPlayer()) and A_AM and A_AM.ActMod and A_AM.ActMod.LuaBas and not A_AM.ActMod.okaastp then
-				RunConsoleCommand("ianitactastp")
-				A_AM.ActMod.okaastp = true
-				LocalPlayer().aactmod_camzm = 0
-				LocalPlayer().aactmod_Zamsp = 0
-				if timer.Exists( "re_aenforce_model" ) then timer.Remove( "re_aenforce_model" ) end
-				timer.Create( "re_aenforce_model",0.5,0,function()
-					if IsValid(ply) then
-						net.Start("A_AM.ActMod.ClToSv_Tab",true)
-						 net.WriteTable( {"ClToSv_aenforce_model",LocalPlayer():GetModel() or ""} )
-						net.SendToServer()
-					end
-				end)
+		StartModules()
+		local ply = LocalPlayer()
+		if not IsValid(ply) or A_AM.ActMod.okaastp then return end
+		A_AM.ActMod.okaastp = true
+		ply.aactmod_camzm = 0
+		ply.aactmod_Zamsp = 0
+		RunConsoleCommand("ianitactastp")
+		-- Retry only if the server missed the initial handshake.
+		timer.Create("Aa_0Aatup", 2, 5, function()
+			if not IsValid(ply) or ply.A_AM_ActMod_DoneSendSV then
+				timer.Remove("Aa_0Aatup")
+				return
 			end
-		end) end) end)
+			RunConsoleCommand("ianitactastp")
+		end)
 	end)
 	concommand.Add("actmod_suc", function(ply, cmd, args)
 		if IsValid(ply) and ply:IsPlayer() and not ply.A_AM_ActMod_DoneSendSV then

@@ -31,9 +31,10 @@ end
 local function VEye(ply,view,OkViw)
 	if OkViw == true then
 		local VGeyes = ply:LookupAttachment( "eyes" )
-		if VGeyes > 0 then
-			view.origin = ply:GetAttachment( VGeyes ).Pos
-			view.angles = ply:GetAttachment( VGeyes ).Ang
+		local eyes = VGeyes > 0 and ply:GetAttachment(VGeyes)
+		if eyes then
+			view.origin = eyes.Pos
+			view.angles = eyes.Ang
 		else
 			local aBone = ply:LookupBone("ValveBiped.Bip01_Head1")
 			if aBone then
@@ -56,27 +57,49 @@ local BONE_WEIGHTS = {
     ["ValveBiped.Bip01_R_Foot"] = 0.8,
     ["ValveBiped.Bip01_L_Foot"] = 0.8,
 }
-function A_AM.ActMod:GetEntityBoneCenter(ent, boneNames)
-    if not IsValid(ent) then return end
-    boneNames = BONE_WEIGHTS or BONE_WEIGHTS
-    local sum,count = Vector(0, 0, 0),0
-    for kn, w in pairs(boneNames) do
-        local boneID = ent:LookupBone(kn)
-        if boneID then
-            local pos = ent:GetBonePosition(boneID)
-            if pos then
-				local weight = w or 1
-				sum = sum + (pos * weight)
-				count = count + weight
-            end
+
+-- Cache indices only. Camera, sound and previews still sample the current pose.
+local function CenterBones(ent)
+    local model = ent:GetModel()
+    local bones = ent.ActModCenterBones
+    if bones and bones.model == model and (not bones.retry or CurTime() < bones.retry) then
+        return bones
+    end
+
+    bones = {model = model}
+    for name, weight in pairs(BONE_WEIGHTS) do
+        local id = ent:LookupBone(name)
+        if id and id >= 0 then
+            bones[#bones + 1] = {id, weight}
+        else
+            -- A model can still be loading when the first sample is requested.
+            bones.retry = bones.retry or CurTime() + 1
         end
     end
-    if count == 0 then return ent:GetPos() end
-    return sum / count
+    if #bones == 0 then bones.retry = CurTime() + 0.1 end
+    ent.ActModCenterBones = bones
+    return bones
+end
+
+function A_AM.ActMod:GetEntityBoneCenter(ent)
+    if not IsValid(ent) then return end
+    local x, y, z, total = 0, 0, 0, 0
+    for _, bone in ipairs(CenterBones(ent)) do
+        local pos = ent:GetBonePosition(bone[1])
+        if pos then
+            local weight = bone[2]
+            x = x + pos.x * weight
+            y = y + pos.y * weight
+            z = z + pos.z * weight
+            total = total + weight
+        end
+    end
+    if total == 0 then return ent:GetPos() end
+    return Vector(x / total, y / total, z / total)
 end
 
 local function AGetAPos(ent)
-	return A_AM.ActMod:GetEntityBoneCenter(ent, boneNames)
+	return A_AM.ActMod:GetEntityBoneCenter(ent)
 end
 
 function A_AM.ActMod:CreateTauntCamera( endless ,ply ,o )

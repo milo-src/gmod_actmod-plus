@@ -483,17 +483,17 @@ function A_AM.ActMod:Setuphook()
 		end)
 		
 		local function CrMdl( model,params,pl )
-			if not model or not IsValid(model) then return end
+			if not IsValid(model) or not istable(params) then return end
 			if pl ~= LocalPlayer() and not LocalPlayer():trueShowMld(pl) then return end
 			
-			local size, pos, ang = 1, Vector(), Angle()
-			if params and istable(params) and not table.IsEmpty(params) then
+			local size = 1
+			if next(params) then
 				if params["TypAtta"] == 1 then
 					local attach_id = pl:LookupAttachment(params["attm"])
 					if not attach_id then return end
 					local attach = pl:GetAttachment(attach_id)
 					if not attach then return end
-					pos, ang = attach.Pos, attach.Ang
+					local pos, ang = attach.Pos, attach.Ang
 					pos = pos + (ang:Forward()*params["pos_fo"] +ang:Right()*params["pos_ri"] +ang:Up()*params["pos_up"])
 					ang = ang + params["ang"]
 					model:SetPos(pos)
@@ -542,11 +542,8 @@ function A_AM.ActMod:Setuphook()
 					local bone1 = pl:LookupBone(params["attm"])
 					if not bone1 then return end
 					local mtxl = pl:GetBoneMatrix(bone1)
-					local position,angles = Vector(),Angle()
-					if mtxl then
-						position = mtxl:GetTranslation()
-						angles = mtxl:GetAngles()
-					end
+					local position = mtxl and mtxl:GetTranslation() or Vector()
+					local angles = mtxl and mtxl:GetAngles() or Angle()
 					angles:RotateAroundAxis(angles:Forward(), params["ang_p"])
 					angles:RotateAroundAxis(angles:Right(), params["ang_y"])
 					angles:RotateAroundAxis(angles:Up(), params["ang_r"])
@@ -587,7 +584,8 @@ function A_AM.ActMod:Setuphook()
 				end
 				size = params["size"]
 			end
-			model:SetModelScale(size*pl:GetModelScale())
+			local scale = size * pl:GetModelScale()
+			if math.abs(model:GetModelScale() - scale) > 0.000001 then model:SetModelScale(scale) end
 			model:SetupBones()
 			if params["SColor"] then render.SetColorModulation(params["SColor"][1],params["SColor"][2],params["SColor"][3]) end
 			if params["Blend"] then render.SetBlend(params["Blend"]) end
@@ -596,20 +594,18 @@ function A_AM.ActMod:Setuphook()
 			if params["Blend"] then render.SetBlend( 1 ) end
 			model:SetRenderOrigin()
 			model:SetRenderAngles()
-			if params and istable(params) and not table.IsEmpty(params) and params["Mat"] then model:SetMaterial(params["Mat"]) end
+			if params.Mat and model:GetMaterial() ~= params.Mat then model:SetMaterial(params.Mat) end
 		end
 
 		local function aDrwnMDLs(pl,iredr)
-			if pl:Alive() and pl:A_ActMod_GetIsAct() and ( iredr or not iredr and (pl.AAct_rTimTmdls or 0) < CurTime() ) then
-				local aCt0,cyc = pl:GetNWString("A_ActMod.TmpDir", "" ),pl:GetCycle()
-				local model1,model2,model3,model4,r_SetColorM
-				if pl.AAct_mdl1 then model1 = pl.AAct_mdl1 end
-				if pl.AAct_mdl2 then model2 = pl.AAct_mdl2 end
-				if pl.AAct_mdl3 then model3 = pl.AAct_mdl3 end
-				if pl.AAct_mdl4 then model4 = pl.AAct_mdl4 end
-				if IsValid(model1) or IsValid(model2) or IsValid(model3) or IsValid(model4) then
+			if not iredr and (pl.AAct_rTimTmdls or 0) >= CurTime() then return end
+			local model1, model2, model3, model4 = pl.AAct_mdl1, pl.AAct_mdl2, pl.AAct_mdl3, pl.AAct_mdl4
+			local hasProps = model1 or model2 or model3 or model4
+			-- The Think fallback only updates props. Draw scripts still run without them.
+			if not iredr and not hasProps then return end
+			if pl:Alive() and pl:A_ActMod_GetIsAct() then
+				if hasProps then
 					if iredr then
-						if r_SetColorM then render.SetColorModulation(r_SetColorM[1],r_SetColorM[2],r_SetColorM[3]) end
 						if model1 and IsValid(model1) then
 							CrMdl( model1,pl.AAct_Tmdl1,pl )
 							render.RenderFlashlights( function() CrMdl( model1,pl.AAct_Tmdl1,pl ) end )
@@ -626,7 +622,6 @@ function A_AM.ActMod:Setuphook()
 							CrMdl( model4,pl.AAct_Tmdl4,pl )
 							render.RenderFlashlights( function() CrMdl( model4,pl.AAct_Tmdl4,pl ) end )
 						end
-						if r_SetColorM then render.SetColorModulation(1,1,1) end
 					else
 						pl.AAct_rTimTmdls = CurTime() + 0.5
 						if model1 and IsValid(model1) then CrMdl( model1,pl.AAct_Tmdl1,pl ) end
@@ -635,26 +630,31 @@ function A_AM.ActMod:Setuphook()
 						if model4 and IsValid(model4) then CrMdl( model4,pl.AAct_Tmdl4,pl ) end
 					end
 				end
-				if iredr then
-					local BastTab = A_AM.ActMod.AdScrptPDraw
-					if istable(BastTab) and BastTab[aCt0] then BastTab[aCt0](pl,cyc ,model1,model2,model3,model4) end
+				local scripts = iredr and A_AM.ActMod.AdScrptPDraw
+				if istable(scripts) and next(scripts) then
+					local script = scripts[pl:GetNWString("A_ActMod.TmpDir", "")]
+					if script then script(pl, pl:GetCycle(), model1, model2, model3, model4) end
 				end
 			end
 		end
 		
 		hook.Add("PostPlayerDraw", yR .."ActMod_PostPlayerDraw", function(pl)
 			aDrwnMDLs(pl,true)
-			A_AM.ActMod:HUD_3D_TaSynPly()
-			if (GetConVarNumber("actmod_sv_syflex") == 2 or GetConVarNumber("actmod_sv_syflex") == 3) and A_AM.ActMod.StSysFlexs then A_AM.ActMod.Flex_ThinkPly(pl) end
+			if A_AM.ActMod.StSysFlexs and A_AM.ActMod.FacialSyncs and A_AM.ActMod.FacialSyncs[pl] then
+				A_AM.ActMod.Flex_ThinkPly(pl)
+			end
 		end)
 		
 		local aamatar2 = Material("actmod/eff_particle/am_arrow01.png","noclamp smooth")
 		local aamatar3 = Material("actmod/eff_particle/am_arrow02.png","noclamp smooth")
-		hook.Add("PostDrawOpaqueRenderables", yR .."ActMod_PostDrawOpaqueRenderables", function(_,a1,a2)
+		hook.Add("PostDrawOpaqueRenderables", yR .."ActMod_PostDrawOpaqueRenderables", function(depth, _, skybox3D)
+			if not depth and not skybox3D then A_AM.ActMod:HUD_3D_TaSynPly() end
+			local scripts = A_AM.ActMod.AdScrptPDrawO
+			local showArrow = GetConVarNumber("actmod_cl_showarrow") ~= 0
+			if not showArrow and not next(scripts) then return end
 			for _ ,pl in player.Iterator() do
 				if not pl:Alive() or not pl:A_ActMod_GetIsAct() then continue end
-				local aCt0,cyc = pl:GetNWString("A_ActMod.TmpDir", "" ),pl:GetCycle()
-				if GetConVarNumber("actmod_cl_showarrow") ~= 0 and pl == LocalPlayer() then
+				if showArrow and pl == LocalPlayer() then
 					local amovF = false
 					if not pl.actmod_TmrGMov then pl.actmod_TmrGMov = CurTime() end
 					if isnumber(pl.actmod_GMovea) and pl.actmod_GMovea ~= 0 then
@@ -680,8 +680,8 @@ function A_AM.ActMod:Setuphook()
 						end
 					cam.End3D2D()
 				end
-				local BastTab = A_AM.ActMod.AdScrptPDrawO
-				if istable(BastTab) and BastTab[aCt0] then BastTab[aCt0](pl,cyc ,pl.AAct_mdl1,pl.AAct_mdl2,pl.AAct_mdl3,pl.AAct_mdl4) end
+				local drawScript = scripts[pl:GetNWString("A_ActMod.TmpDir", "")]
+				if drawScript then drawScript(pl,pl:GetCycle(),pl.AAct_mdl1,pl.AAct_mdl2,pl.AAct_mdl3,pl.AAct_mdl4) end
 			end
 		end)
 		

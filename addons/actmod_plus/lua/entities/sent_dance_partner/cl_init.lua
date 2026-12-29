@@ -1,12 +1,71 @@
 include("shared.lua")
 
-local function matchSequence(partner, leader, sequence)
-    if not sequence or sequence < 0 then return end
-    local name = leader:GetSequenceName(sequence)
-    if not name or name == "" then return end
+-- One reusable snapshot per leader. Never share a partner's mutable models,
+-- offsets or layer IDs: different player models use different sequence IDs.
+local function readSequence(leader, sequence)
+    if sequence and sequence >= 0 then return leader:GetSequenceName(sequence) end
+end
 
+local function readProp(state, leader, slot)
+    local source = leader["AAct_mdl" .. slot]
+    local params = leader["AAct_Tmdl" .. slot]
+    state.source, state.params = source, params
+    state.path = IsValid(source) and source:GetModel() or (istable(params) and params.mdl)
+    if not IsValid(source) then return istable(params) end
+    state.material, state.skin = source:GetMaterial(), source:GetSkin()
+    state.sequence, state.cycle, state.rate = source:GetSequence(), source:GetCycle(), source:GetPlaybackRate()
+    state.groups = source:GetNumBodyGroups()
+    for i = 0, state.groups - 1 do state[i] = source:GetBodygroup(i) end
+    return true
+end
+
+local function leaderPose(leader)
+    local frame = FrameNumber()
+    local pose = leader.ActModPlusMirrorPose
+    if not pose then
+        pose = {props = {{}, {}, {}, {}}}
+        for slot = GESTURE_SLOT_ATTACK_AND_RELOAD, GESTURE_SLOT_CUSTOM do pose[slot] = {} end
+        leader.ActModPlusMirrorPose = pose
+    elseif pose.frame == frame then
+        return pose
+    end
+
+    pose.name = readSequence(leader, leader:GetSequence())
+    pose.cycle, pose.rate = leader:GetCycle(), leader:GetPlaybackRate()
+    for slot = GESTURE_SLOT_ATTACK_AND_RELOAD, GESTURE_SLOT_CUSTOM do
+        local layer = pose[slot]
+        layer.weight = leader:IsValidLayer(slot) and leader:GetLayerWeight(slot) or 0
+        if layer.weight > 0 then
+            layer.name = readSequence(leader, leader:GetLayerSequence(slot))
+            layer.cycle, layer.rate = leader:GetLayerCycle(slot), leader:GetLayerPlaybackRate(slot)
+        end
+    end
+
+    pose.active = leader:GetNWBool("A_AM.ActMod.IsAct", false)
+    if pose.active then
+        pose.dance = leader:GetNWString("A_ActMod.TmpDir", "")
+        if pose.dance == "" then pose.dance = leader:GetNWString("A_ActMod.Dir", "") end
+        pose.start = leader:GetNWString("A_ActMod.OneStart1", "")
+        pose.hasProps = false
+        for slot = 1, 4 do
+            if readProp(pose.props[slot], leader, slot) then pose.hasProps = true end
+        end
+    elseif pose.hasProps then
+        pose.props, pose.hasProps = {{}, {}, {}, {}}, false
+    end
+    pose.frame = frame
+    return pose
+end
+
+local function matchSequence(partner, name)
+    if not name or name == "" then return end
+    local cached = partner.MirrorSequences[name]
+    if cached then return cached end
     local target = partner:LookupSequence(name)
-    if target and target >= 0 then return target end
+    if target and target >= 0 then
+        partner.MirrorSequences[name] = target
+        return target
+    end
 end
 
 function ENT:ResetMirror()
@@ -15,6 +74,8 @@ function ENT:ResetMirror()
         if self:IsValidLayer(slot) then self:SetLayerWeight(slot, 0) end
     end
     self.LastLayerSequences = {}
+    self.MirrorSequences = {}
+    self.PropBones = nil
     self.MirrorLeader = nil
     self.LastMirrorModel = self:GetModel()
     self.IdleSequence = self:LookupSequence("idle_all_01")
@@ -24,25 +85,26 @@ function ENT:ResetMirror()
     self:SetPlaybackRate(0)
 end
 
-function ENT:MirrorLeaderAnimation(leader)
-    local target = matchSequence(self, leader, leader:GetSequence())
+function ENT:MirrorLeaderAnimation(leader, pose)
+    pose = pose or leaderPose(leader)
+    local target = matchSequence(self, pose.name)
     local sequence = target or self.IdleSequence
     if self:GetSequence() ~= sequence then self:SetSequence(sequence) end
-    self:SetCycle(target and leader:GetCycle() or 0)
-    self:SetPlaybackRate(target and leader:GetPlaybackRate() or 0)
+    self:SetCycle(target and pose.cycle or 0)
+    self:SetPlaybackRate(target and pose.rate or 0)
 
     -- Only read active player gesture slots. Sequence IDs differ between models.
     for slot = GESTURE_SLOT_ATTACK_AND_RELOAD, GESTURE_SLOT_CUSTOM do
-        local weight = leader:IsValidLayer(slot) and leader:GetLayerWeight(slot) or 0
-        local layer = weight > 0 and matchSequence(self, leader, leader:GetLayerSequence(slot))
+        local gesture = pose[slot]
+        local layer = gesture.weight > 0 and matchSequence(self, gesture.name)
         if layer and self:IsValidLayer(slot) then
             if self.LastLayerSequences[slot] ~= layer or self:GetLayerSequence(slot) ~= layer then
                 self:SetLayerSequence(slot, layer)
                 self.LastLayerSequences[slot] = layer
             end
-            self:SetLayerCycle(slot, leader:GetLayerCycle(slot))
-            self:SetLayerWeight(slot, weight)
-            self:SetLayerPlaybackRate(slot, leader:GetLayerPlaybackRate(slot))
+            self:SetLayerCycle(slot, gesture.cycle)
+            self:SetLayerWeight(slot, gesture.weight)
+            self:SetLayerPlaybackRate(slot, gesture.rate)
         elseif self.LastLayerSequences[slot] then
             if self:IsValidLayer(slot) then self:SetLayerWeight(slot, 0) end
             self.LastLayerSequences[slot] = nil
@@ -74,11 +136,10 @@ end
 
 -- ActMod already owns the timers, effects and prop state on the player.
 -- Mirror the live client models, including late spawns and mid-dance removals.
-local function syncProp(partner, leader, slot)
+local function syncProp(partner, state, slot)
     local key = "AAct_mdl" .. slot
-    local source, copy = leader[key], partner[key]
-    local params = leader["AAct_Tmdl" .. slot]
-    local path = IsValid(source) and source:GetModel() or (istable(params) and params.mdl)
+    local source, copy = state.source, partner[key]
+    local params, path = state.params, state.path
     if not path then
         if copy then removeProp(partner, slot) end
         return
@@ -95,8 +156,10 @@ local function syncProp(partner, leader, slot)
 
     -- Keep mutable script state separate from the leader's tables.
     if not istable(params) then
-        copy.SourceParams = nil
-        partner["AAct_Tmdl" .. slot] = {TypAtta = -2}
+        if copy.SourceParams ~= false then
+            copy.SourceParams = false
+            partner["AAct_Tmdl" .. slot] = {TypAtta = -2}
+        end
     elseif copy.SourceParams ~= params then
         copy.SourceParams = params
         partner["AAct_Tmdl" .. slot] = table.Copy(params)
@@ -106,28 +169,19 @@ local function syncProp(partner, leader, slot)
     if not IsValid(source) then return end
     copy.tHide = source.tHide
     -- Even an invisible prop can be the animated skeleton for another prop.
-    if copy:GetMaterial() ~= source:GetMaterial() then copy:SetMaterial(source:GetMaterial()) end
-    if copy:GetSkin() ~= source:GetSkin() then copy:SetSkin(source:GetSkin()) end
-    for group = 0, source:GetNumBodyGroups() - 1 do
-        local value = source:GetBodygroup(group)
-        if copy:GetBodygroup(group) ~= value then copy:SetBodygroup(group, value) end
+    if copy:GetMaterial() ~= state.material then copy:SetMaterial(state.material) end
+    if copy:GetSkin() ~= state.skin then copy:SetSkin(state.skin) end
+    for group = 0, state.groups - 1 do
+        if copy:GetBodygroup(group) ~= state[group] then copy:SetBodygroup(group, state[group]) end
     end
-    if copy:GetSequence() ~= source:GetSequence() then copy:SetSequence(source:GetSequence()) end
-    copy:SetCycle(source:GetCycle())
-    copy:SetPlaybackRate(source:GetPlaybackRate())
+    if copy:GetSequence() ~= state.sequence then copy:SetSequence(state.sequence) end
+    copy:SetCycle(state.cycle)
+    copy:SetPlaybackRate(state.rate)
 end
 
-function ENT:SyncActModProps(leader)
-    local dance = leader:GetNWString("A_ActMod.TmpDir", "")
-    if dance == "" then dance = leader:GetNWString("A_ActMod.Dir", "") end
-    local start = leader:GetNWString("A_ActMod.OneStart1", "")
-    local hasProps = false
-    for slot = 1, 4 do
-        if IsValid(leader["AAct_mdl" .. slot]) or istable(leader["AAct_Tmdl" .. slot]) then
-            hasProps = true
-            break
-        end
-    end
+function ENT:SyncActModProps(leader, pose)
+    pose = pose or leaderPose(leader)
+    local dance, start, hasProps = pose.dance, pose.start, pose.hasProps
     if self.LastPropDance ~= dance or self.LastPropStart ~= start or (hasProps and self.FallbackProps) then
         self:ClearActModProps()
         self.LastPropDance = dance
@@ -136,7 +190,7 @@ function ENT:SyncActModProps(leader)
     end
     if hasProps then self.SeenLeaderProps = true end
     if self.SeenLeaderProps then
-        for slot = 1, 4 do syncProp(self, leader, slot) end
+        for slot = 1, 4 do syncProp(self, pose.props[slot], slot) end
         return
     end
 
@@ -172,12 +226,27 @@ function ENT:RelativePropPose(model)
     return LocalToWorld(pos, ang, self.DanceRenderPos or self:GetPos(), self:GetRenderAngles() or self:GetAngles())
 end
 
+-- ResetMirror clears successful lookups when the partner changes model.
+local function propBone(partner, name)
+    if not name then return end
+    local bones = partner.PropBones
+    if not bones then
+        bones = {}
+        partner.PropBones = bones
+    end
+    local id = bones[name]
+    if id == nil then
+        id = partner:LookupBone(name)
+        if id and id >= 0 then bones[name] = id end
+    end
+    return id
+end
+
 function ENT:DrawActModProp(model, params)
     if not IsValid(model) or not istable(params) then return end
 
     local attachmentType = propNumber(params, "TypAtta", -1)
-    local pos = params["pos"] or Vector()
-    local ang = params["ang"] or Angle()
+    local pos, ang = params.pos, params.ang
     local forwardOffset = propNumber(params, "pos_fo", 0)
     local rightOffset = propNumber(params, "pos_ri", 0)
     local upOffset = propNumber(params, "pos_up", 0)
@@ -200,14 +269,14 @@ function ENT:DrawActModProp(model, params)
         if attachment then
             renderPos, renderAng = attachment.Pos, attachment.Ang
             renderPos = renderPos + renderAng:Forward() * forwardOffset + renderAng:Right() * rightOffset + renderAng:Up() * upOffset
-            renderAng = renderAng + ang
+            renderAng = renderAng + (ang or Angle())
         end
     elseif attachmentType == 2 then
-        local boneID = self:LookupBone(params["attm"])
+        local boneID = propBone(self, params.attm)
         if boneID then
             local bonePos, boneAng = self:GetBonePosition(boneID)
             if bonePos and boneAng then
-                renderPos, renderAng = LocalToWorld(pos, ang, bonePos, boneAng)
+                renderPos, renderAng = LocalToWorld(pos or Vector(), ang or Angle(), bonePos, boneAng)
                 renderPos = renderPos + renderAng:Forward() * forwardOffset + renderAng:Right() * rightOffset + renderAng:Up() * upOffset
             end
         end
@@ -216,7 +285,7 @@ function ENT:DrawActModProp(model, params)
         if attachmentType == 0 then
             boneID = 0
         else
-            boneID = self:LookupBone(params["attm"])
+            boneID = propBone(self, params.attm)
         end
         local bonePos, boneAng
         if boneID and attachmentType == 5 then
@@ -240,8 +309,8 @@ function ENT:DrawActModProp(model, params)
         axes:RotateAroundAxis(axes:Forward(), pitch)
         axes:RotateAroundAxis(axes:Right(), yaw)
         axes:RotateAroundAxis(axes:Up(), roll)
-        renderAng = base + ang
-        renderPos = (self.DanceRenderPos or self:GetPos()) + pos + axes:Forward() * forwardOffset + axes:Right() * rightOffset + axes:Up() * upOffset
+        renderAng = base + (ang or Angle())
+        renderPos = (self.DanceRenderPos or self:GetPos()) + (pos or Vector()) + axes:Forward() * forwardOffset + axes:Right() * rightOffset + axes:Up() * upOffset
     end
 
     if not renderPos then renderPos, renderAng = self:RelativePropPose(model) end
@@ -252,7 +321,8 @@ function ENT:DrawActModProp(model, params)
     model:SetAngles(renderAng)
     model:SetRenderOrigin(renderPos)
     model:SetRenderAngles(renderAng)
-    model:SetModelScale(size * self:GetModelScale(), 0)
+    local scale = size * self:GetModelScale()
+    if math.abs(model:GetModelScale() - scale) > 0.000001 then model:SetModelScale(scale, 0) end
     model:SetupBones()
 
     local r, g, b, blend
@@ -272,9 +342,10 @@ function ENT:DrawActModProp(model, params)
 end
 
 function ENT:DrawActModProps()
-    for index = 1, 4 do
-        self:DrawActModProp(self["AAct_mdl" .. index], self["AAct_Tmdl" .. index])
-    end
+    if self.AAct_mdl1 then self:DrawActModProp(self.AAct_mdl1, self.AAct_Tmdl1) end
+    if self.AAct_mdl2 then self:DrawActModProp(self.AAct_mdl2, self.AAct_Tmdl2) end
+    if self.AAct_mdl3 then self:DrawActModProp(self.AAct_mdl3, self.AAct_Tmdl3) end
+    if self.AAct_mdl4 then self:DrawActModProp(self.AAct_mdl4, self.AAct_Tmdl4) end
 
     local scripts = A_AM and A_AM.ActMod and A_AM.ActMod.AdScrptPDraw
     local script = scripts and scripts[self.LastPropDance]
@@ -293,14 +364,15 @@ function ENT:Think()
         leader = nil
     end
 
-    if self.MirrorLeader ~= leader or self.LastMirrorModel ~= self:GetModel() then
+    if not self.MirrorSequences or self.MirrorLeader ~= leader or self.LastMirrorModel ~= self:GetModel() then
         self:ResetMirror()
         self.MirrorLeader = leader
     end
     if leader then
-        self:MirrorLeaderAnimation(leader)
-        if leader:GetNWBool("A_AM.ActMod.IsAct", false) then
-            self:SyncActModProps(leader)
+        local pose = leaderPose(leader)
+        self:MirrorLeaderAnimation(leader, pose)
+        if pose.active then
+            self:SyncActModProps(leader, pose)
         elseif self.LastPropDance then
             self:ClearActModProps()
         end

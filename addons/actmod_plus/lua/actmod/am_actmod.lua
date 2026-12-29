@@ -133,13 +133,12 @@ function meta:A_ActModLoop() return self:GetNWInt( "A_ActMod_cl_Loop", 2 ) end
 function meta:A_ActModString() return self:GetNWString("A_ActMod_cl_actLoop", "" ) end
 function meta:A_ActMod_IsActing()
 	if SERVER then
-		if self:GetNWInt( "A_AM.ActTime", 0 ) == -2 then
-			self:SetNWBool( "A_ActMod_IsActing", true )
-			return true
-		else
-			self:SetNWBool( "A_ActMod_IsActing", self:GetNWInt( "A_AM.ActTime", 0 ) >= CurTime() )
-			return self:GetNWInt( "A_AM.ActTime", 0 ) >= CurTime()
+		local untilTime = self:GetNWInt("A_AM.ActTime", 0)
+		local active = untilTime == -2 or untilTime >= CurTime()
+		if self:GetNWBool("A_ActMod_IsActing", false) ~= active then
+			self:SetNWBool("A_ActMod_IsActing", active)
 		end
+		return active
 	elseif CLIENT then
 		return self:GetNWBool( "A_ActMod_IsActing", false )
 	end

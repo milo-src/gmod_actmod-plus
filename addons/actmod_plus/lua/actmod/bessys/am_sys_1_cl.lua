@@ -295,16 +295,16 @@ local function trRemoveSoinds(pl,A_aSo)
 	end
 end
 
-local function LLSond(pl,A_So,A_n,GtXt)
+local function LLSond(pl,A_So,A_n,GtXt,tS,center)
 	if A_So and istable(A_So) then
 		local gCurTim = CurTime()
-		local tS = math.Clamp(100 * A_AM.ActMod:GetFinalTimeScale(), 0, 255)
 		if A_So["Sond_Lc"] then
 			if A_n and A_So["Sond_Lc"]["GtXt"] and A_So["Sond_Lc"]["GtXt"] ~= GtXt then
 				trRemoveSoinds(pl,A_n)
 			else
 				if pl ~= LocalPlayer() and A_So["Sond_Lc"]["SMdl"] and IsValid(A_So["Sond_Lc"]["SMdl"]) then
-					A_So["Sond_Lc"]["SMdl"]:SetPos( A_AM.ActMod:GetEntityBoneCenter(pl) )
+					center = center or A_AM.ActMod:GetEntityBoneCenter(pl)
+					A_So["Sond_Lc"]["SMdl"]:SetPos(center)
 				end
 				if A_n and A_So["Sond_Lc"]["TimeEnd"] and A_So["Sond_Lc"]["TimeEnd"] > 0 and A_So["Sond_Lc"]["TimeEnd"] < gCurTim then
 					A_AM.ActMod:C_StopSond(pl,A_n)
@@ -331,6 +331,7 @@ local function LLSond(pl,A_So,A_n,GtXt)
 			end
 		end
 	end
+	return center
 end
 
 function A_AM.ActMod:aPlyEmot(pl,atXt,tst)
@@ -400,7 +401,7 @@ function A_AM.ActMod:aStpEmot(pl)
 	pl.aaB22tat = 0
 	pl.aSysTab["RNBER"] = pl.aSysTab["RNBER"] +1
 	pl.aSysTab["OneStart2_ID"] = pl:GetNWString("A_ActMod.OneStart2","")
-	pl.aSysTab["OneStart2"] = pl:GetNWString("A_ActMod.OneStart2","")
+	pl.aSysTab["OneStart2"] = pl.aSysTab["OneStart2_ID"]
 	local args = {
 		[1] = "wtc_End"
 		,[2] = pl:EntIndex()
@@ -449,40 +450,48 @@ function A_AM.ActMod:aLLPly(ply)
 			pl.aSysTab["OneStart6"] = "_" pl.aSysTab["OneStart6_ID"] = "_" pl.aSysTab["OneStart7"] = "_" pl.aSysTab["OneStart7_ID"] = "_"
 		end
 		if pl:A_ActMod_GetIsAct() then
-			if pl.aSysTab and pl.aSysTab["OneStart1_ID"] ~= pl:GetNWString("A_ActMod.OneStart1","") then
-				local atXt = pl:GetNWString("A_ActMod.OneStart1","")
-				if atXt ~= "" then
-					local TtXt = string.Explode("|", atXt, true)
-					if TtXt and istable(TtXt) and TtXt[2] then
-						local TtXt_13
-						if TtXt[13] then TtXt_13 = tonumber(TtXt[13]) end
-						if isnumber(TtXt_13) and TtXt_13 > 0 then pl.aaBThinStrt = TtXt_13 else pl.aaBThinStrt = nil end
-						if ( pl.aaBThinStrt and pl.aaBThinStrt < CurTime() or not pl.aaBThinStrt ) then
-							A_AM.ActMod:aPlyEmot(pl)
-						end
+			local state = pl.aSysTab
+			local start = pl:GetNWString("A_ActMod.OneStart1", "")
+			if start ~= "" and state.OneStart1_ID ~= start then
+				-- While waiting, only a new network value needs decoding.
+				if state.pendingStart ~= start then
+					local fields = string.Explode("|", start, true)
+					local due = tonumber(fields[13])
+					state.pendingStart = start
+					state.pendingValid = fields[2] ~= nil
+					state.pendingDue = due and due > 0 and due or nil
+				end
+				pl.aaBThinStrt = state.pendingDue
+				if state.pendingValid and (not pl.aaBThinStrt or pl.aaBThinStrt < CurTime()) then
+					state.pendingStart = nil
+					A_AM.ActMod:aPlyEmot(pl)
+				end
+			elseif state.pendingStart then
+				state.pendingStart, pl.aaBThinStrt = nil, nil
+			end
+			if not pl.aaBThinStrt or pl.aaBThinStrt < CurTime() then
+				local cycle = pl:GetNWString("A_ActMod.OneStart3", "")
+				if cycle ~= "" and pl.aSysTab.OneStart3_ID ~= cycle then
+					local fields = string.Explode("|", cycle, true)
+					local value = tonumber(fields[1])
+					if value and fields[2] ~= "" then
+						pl.aSysTab.OneStart3_ID = cycle
+						pl:SetCycle(value)
 					end
 				end
 			end
-			if pl.aSysTab and pl.aSysTab["OneStart3_ID"] ~= pl:GetNWString("A_ActMod.OneStart3","") then
-				local atXt = pl:GetNWString("A_ActMod.OneStart3","")
-				if atXt ~= "" then
-					local TtXt = string.Explode("|", atXt, true)
-					if TtXt and istable(TtXt) and TtXt[2] ~= "" then
-						if (pl.aaBThinStrt and pl.aaBThinStrt < CurTime() or not pl.aaBThinStrt) then
-							pl.aSysTab["OneStart3_ID"] = atXt
-							pl:SetCycle( tonumber(TtXt[1]) )
-						end
-					end
-				end
+
+			if pl.AAct_S1 or pl.AAct_S2 or pl.AAct_S3 then
+				local dir = pl:GetNWString("A_ActMod.TmpDir", "")
+				local pitch = math.Clamp(100 * self:GetFinalTimeScale(), 0, 255)
+				local center = LLSond(pl, pl.AAct_S1, "1", dir, pitch)
+				center = LLSond(pl, pl.AAct_S2, "2", dir, pitch, center)
+				LLSond(pl, pl.AAct_S3, "3", dir, pitch, center)
 			end
-			
-			local GtXt = pl:GetNWString( "A_ActMod.TmpDir" ,"" )
-			LLSond(pl,pl.AAct_S1,"1",GtXt)
-			LLSond(pl,pl.AAct_S2,"2",GtXt)
-			LLSond(pl,pl.AAct_S3,"3",GtXt)
-			
+
 			A_AM.ActMod:aDrwnMDLs( pl )
 		else
+			if pl.aSysTab.pendingStart then pl.aSysTab.pendingStart, pl.aaBThinStrt = nil, nil end
 			if pl.aSysTab and pl.aSysTab["OneStart2_ID"] ~= pl:GetNWString("A_ActMod.OneStart2","") then
 				if not pl:A_ActMod_GetIsAct() then
 					A_AM.ActMod:aStpEmot(pl)
@@ -503,17 +512,14 @@ function A_AM.ActMod:aLLPly(ply)
 			
 		end
 		
-		if pl.aSysTab and pl.aSysTab["OneStart6_ID"] ~= pl:GetNWString("A_ActMod.OneStart6","") then
-			local atXt = pl:GetNWString("A_ActMod.OneStart6","")
-			if atXt ~= "" then
-				local TtXt = string.Explode("|", atXt, true)
-				if TtXt and istable(TtXt) and TtXt[1] ~= "" and TtXt[2] then
-					local TtXt_2
-					if TtXt[2] then TtXt_2 = tonumber(TtXt[2]) end
-					if (pl.aaGThinStrt and pl.aaGThinStrt < CurTime() or not pl.aaGThinStrt) then
-						if isnumber(TtXt_2) and TtXt_2 > 0 then pl.aaGThinStrt = TtXt_2 else pl.aaGThinStrt = nil end
-						A_AM.ActMod:aPlyGer(pl,atXt,TtXt)
-					end
+		if not pl.aaGThinStrt or pl.aaGThinStrt < CurTime() then
+			local gesture = pl:GetNWString("A_ActMod.OneStart6", "")
+			if gesture ~= "" and pl.aSysTab.OneStart6_ID ~= gesture then
+				local fields = string.Explode("|", gesture, true)
+				if fields[1] ~= "" and fields[2] then
+					local due = tonumber(fields[2])
+					pl.aaGThinStrt = due and due > 0 and due or nil
+					A_AM.ActMod:aPlyGer(pl, gesture, fields)
 				end
 			end
 		end
@@ -661,213 +667,87 @@ end
 
 
 
-local function Tast_Precache(pch,typ)
-	local aa1,aa2 = 0,0
-	for name, filename in pairs(file.Find(pch..(typ == "model" and "/*.mdl" or "/*.*") , "GAME")) do
-		if typ == "sound" then
-			util.PrecacheSound(pch .."/".. string.lower(filename))
-			aa1 = aa1+1
-			local soundid = CreateSound(LocalPlayer(), string.gsub(pch, "sound/", "",1) .."/".. filename)
-			if soundid then
-				soundid:SetSoundLevel(10)
-				soundid:PlayEx(1,100)
-				soundid:Stop() soundid = nil
+-- Optional warmup runs independently of the network handshake and menu.
+-- Sounds load on first use. The server already precaches the prop models.
+local warmupHook = "AMPlus.MaterialWarmup"
+local warmed = {}
+local function StartMaterialWarmup(ply)
+	hook.Remove("Think", warmupHook)
+	if engine.ActiveGamemode() ~= "sandbox" or GetConVarNumber("actmod_cl_eloading") == 0 then return end
+
+	local function warm(path, flags)
+		if warmed[path] then return end
+		local mat = Material(path, flags)
+		if mat and not mat:IsError() then warmed[path] = true end
+		coroutine.yield()
+	end
+
+	local worker = coroutine.create(function()
+		-- Prepare the player's wheel before the rest of the catalog.
+		for i = 1, 74 do
+			local icon = Actoji.table and Actoji.table[i]
+			if isstring(icon) and icon ~= "" then warm(A_AM.ActMod:RIPng(icon), "noclamp smooth") end
+		end
+		local function folder(path, pattern, flags)
+			local files = file.Find("materials/" .. path .. "/" .. pattern, "GAME")
+			coroutine.yield()
+			for _, name in ipairs(files or {}) do warm(path .. "/" .. name, flags) end
+		end
+		folder("actmod/imenu", "*.png", "noclamp smooth")
+		folder(A_AM.ActMod.Settings.IconsActs, "*.png", "noclamp smooth")
+		folder("actmod/eff_particle", "*.vmt")
+	end)
+
+	hook.Add("Think", warmupHook, function()
+		if not IsValid(ply) or GetConVarNumber("actmod_cl_eloading") == 0 then
+			hook.Remove("Think", warmupHook)
+			return
+		end
+		local deadline = SysTime() + 0.00075
+		for i = 1, 12 do
+			local ok, err = coroutine.resume(worker)
+			if not ok or coroutine.status(worker) == "dead" then
+				hook.Remove("Think", warmupHook)
+				if not ok then ErrorNoHalt("[ActMod+] Material warmup failed: " .. tostring(err) .. "\n") end
+				return
 			end
+			if SysTime() >= deadline then break end
 		end
-		if typ == "model" then
-			local entity = ClientsideModel(pch .."/".. filename, RENDERGROUP_BOTH)
-			if entity and IsValid(entity) then
-				entity:SetNoDraw( true ) entity:Remove()
-			end
-		end
-	end
+	end)
 end
-local function Tast_PrecacheMaterial(pch,tyx,typ)
-	if A_AM.ActMod.tastPMat and IsValid(A_AM.ActMod.tastPMat) then A_AM.ActMod.tastPMat:Remove() end
-	local Thh = 10
-	A_AM.ActMod.tastPMat = vgui.Create("DLabel")
-	local Panel = A_AM.ActMod.tastPMat
-	Panel:SetSize( 570, 550 ) Panel:SetAlpha(0.1)
-	Panel.Paint = function ( s, w, h ) draw.RoundedBox( 10, 0, 0, w, h, Color(50,100,150,255) ) end
 
-	Panel.Scroll = vgui.Create( "DScrollPanel", Panel )
-	Panel.Scroll:SetPos( 5, 5 )
-	Panel.Scroll:SetSize( Panel:GetWide()-10, Panel:GetTall()-10 )
-	Panel.Scroll.Paint = function ( s, w, h ) end
-	local b = Panel.Scroll:GetVBar() function b.btnUp:Paint( w, h ) end function b.btnDown:Paint( w, h ) end
-	function b:Paint( w, h ) draw.RoundedBox( 0, w/2-2, 0, 5, h, Color( 0, 0, 0, 50 ) ) end
-	function b.btnGrip:Paint( w, h ) draw.RoundedBox( 4, w/2-3, 0, 6, h, Color( 0, 0, 0, 200 ) ) end
-	
-	local AScale = 15
-	local Buttons = {}
-	Panel.List = vgui.Create( "DIconLayout", Panel.Scroll )
-	Panel.List:SetPos( 0, 0 ) Panel.List:SetSize( Panel.Scroll:GetWide(), Panel.Scroll:GetTall() )
-	Panel.List:SetSpaceY( AScale/4 ) Panel.List:SetSpaceX( AScale/4 )
-	
-	local function MakeaPanel(Name)
-		Panel.ListItem = Panel.List:Add( "DPanel" )
-		table.insert(Buttons, Panel.ListItem)
-		Panel.ListItem:SetSize( AScale, AScale )
-		Panel.ListItem:SetText("")
-		Panel.ListItem.file = Name
-		local ttmp
-		if typ then ttmp = Material(pch.."/"..Name) else ttmp = Material(pch.."/"..Name, "noclamp smooth") end
-		Panel.ListItem.Material = ttmp
-		Panel.ListItem.Paint = function ( s, w, h )
-			if !s.Material then return end
-			surface.SetDrawColor(color_white)
-			surface.SetMaterial( s.Material )
-			surface.DrawTexturedRect(0, 0, w, h)
-		end
-		ttmp = nil
+cvars.AddChangeCallback("actmod_cl_eloading", function(_, _, value)
+	if tonumber(value) == 0 then
+		hook.Remove("Think", warmupHook)
+	elseif A_AM.ActMod.A_ActMod_RedyUse and IsValid(LocalPlayer()) then
+		StartMaterialWarmup(LocalPlayer())
+	end
+end, warmupHook)
+
+local function PublishSequences(mod)
+	local mounted = mod:aRSeq()
+	mod.GetMSS_Tab_cl = mounted
+	net.Start("A_AM.ActMod.ClToSv_Tab")
+	net.WriteTable({"ClToSv_restuo", mounted})
+	net.SendToServer()
+end
+
+function A_AM.ActMod:Tast_SvToCl_restuo(ply, refresh)
+	if not IsValid(ply) then return end
+	ply.Aa_TimeFiledLod = CurTime() + 30
+	PublishSequences(self)
+	if refresh or not self.GetMSS_Tab.GetSetBase then
+		net.Start("A_AM.ActMod.ClToSv_Tab")
+		net.WriteTable({"ClToSv_NWBool"})
+		net.SendToServer()
 	end
 
-	local Actimenu = {}
-	for _,v in pairs(file.Find( typ and ("materials/"..pch.."/*.vmt") or ("materials/"..pch.."/*.png"), "GAME" )) do
-		if !table.HasValue(Actimenu, v) then
-		if tyx then
-			local si_Gmod_Taunt = A_AM.ActMod:ATabData(A_AM.ActMod.ActGmod, A_AM.ActMod:ReString(v)) == true
-			local si_AM4_Amod = (string.find(v, "amod_") or string.find(v, "amod_am4_") or string.find(v, "amod_m_")) and not string.find(v, "amod_pubg_") and not string.find(v, "amod_mixamo_") and not string.find(v, "amod_mmd_") and not string.find(v, "amod_fortnite_")
-			local si_AM4_PUBG = string.find(v, "amod_pubg_")
-			local si_AM4_Mixamo = string.find(v, "amod_mixamo_")
-			local si_AM4_MMD = string.find(v, "amod_mmd_")
-			local si_AM4_Fortnite = string.find(v, "amod_fortnite_")
-			if tyx == "taunt_" and si_Gmod_Taunt then table.insert(Actimenu, v)
-			elseif tyx == "amod_" and si_AM4_Amod then table.insert(Actimenu, v)
-			elseif tyx == "amod_pubg_" and si_AM4_PUBG then table.insert(Actimenu, v)
-			elseif tyx == "amod_mixamo_" and si_AM4_Mixamo then table.insert(Actimenu, v)
-			elseif tyx == "amod_mmd_" and si_AM4_MMD then table.insert(Actimenu, v)
-			elseif tyx == "amod_fortnite_" and si_AM4_Fortnite then table.insert(Actimenu, v)
-			end
-		else
-			table.insert(Actimenu, v) end
-		end
-	end
-	for k,v in pairs(Actimenu or {}) do MakeaPanel(v) end Actimenu = nil
-	return Panel
+	self.A_ActMod_RedyUse_Num = 100
+	self.A_ActMod_RedyUse = true
+	ply.Aa_TimeFiledLod = nil
+	if IsValid(Actoji.Frame) and Actoji.Frame.SSz then Actoji:Close("nOw") end
+	StartMaterialWarmup(ply)
 end
-
-local function Set_Seq_restuo(Tabs)
-	net.Start( "A_AM.ActMod.ClToSv_Tab" ) net.WriteTable( {"ClToSv_restuo",Tabs} ) net.SendToServer()
-end
-local function Get_net_NWBool()
-	net.Start( "A_AM.ActMod.ClToSv_Tab" ) net.WriteTable( {"ClToSv_NWBool"} ) net.SendToServer()
-end
-
-function A_AM.ActMod:Tast_SvToCl_restuo( ply,FaTime )
-	if IsValid( ply ) then
-		ply.Aa_TimeFiledLod = CurTime() + 30
-		A_AM.ActMod.A_ActMod_RedyUse = false
-		A_AM.ActMod.A_ActMod_RedyUse_Num = 0
-		local bF = A_AM.ActMod.Settings["IconsActs"]
-		local au = "aStupActMod_".. ply:EntIndex()
-		if timer.Exists( au ) then timer.Remove( au ) end
-		A_AM.ActMod.GetMSS_Tab_cl = A_AM.ActMod:aRSeq()
-		
-		local function TC_c3()
-			if timer.Exists( au ) then timer.Remove( au ) end
-			timer.Create(au,0.3,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 66
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 67
-				ply.Tasti = Tast_PrecacheMaterial(bF,"taunt_")
-			timer.Create(au,0.2,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 69
-				if IsValid(ply.Tasti) then ply.Tasti:Remove() ply.Tasti = nil end
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 70
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 71
-				ply.Tasti = Tast_PrecacheMaterial(bF,"amod_")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 75
-				if IsValid(ply.Tasti) then ply.Tasti:Remove() ply.Tasti = nil end
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 76
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 77
-				ply.Tasti = Tast_PrecacheMaterial(bF,"amod_pubg_")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 79
-				if IsValid(ply.Tasti) then ply.Tasti:Remove() ply.Tasti = nil end
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 80
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 81
-				ply.Tasti = Tast_PrecacheMaterial(bF,"amod_mixamo_")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 83
-				if IsValid(ply.Tasti) then ply.Tasti:Remove() ply.Tasti = nil end
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 84
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 85
-				ply.Tasti = Tast_PrecacheMaterial(bF,"amod_mmd_")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 87
-				if IsValid(ply.Tasti) then ply.Tasti:Remove() ply.Tasti = nil end
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 88
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 89
-				ply.Tasti = Tast_PrecacheMaterial(bF,"amod_fortnite_")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then
-				if IsValid(ply.Tasti) then ply.Tasti:Remove() ply.Tasti = nil end A_AM.ActMod.A_ActMod_RedyUse_Num = 90
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 91
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 92
-				ply.Tasti = Tast_PrecacheMaterial("actmod/imenu")
-			timer.Create(au,0.2,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 94
-				if IsValid(ply.Tasti) then ply.Tasti:Remove() ply.Tasti = nil end
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 95
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 96
-				ply.Tasti = Tast_PrecacheMaterial("actmod/eff_particle",nil,true)
-			timer.Create(au,0.2,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 99
-				if IsValid(ply.Tasti) then ply.Tasti:Remove() ply.Tasti = nil end
-			timer.Create(au,0.2,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 100
-			timer.Create(au,0.8,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse = true
-				if IsValid(Actoji.Frame) then Actoji:Close("nOw") end
-			end end) end end) end end) end end) end end) end end) end end) end end) end end) end end) end end) end end)
-			end end) end end) end end) end end) end end) end end) end end) end end) end end) end end) end end) end end)
-			end end) end end)
-		end
-		local function TC_c2()
-			if timer.Exists( au ) then timer.Remove( au ) end
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 40
-				Tast_Precache("sound/actmod/i_menu","sound")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 42
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 43
-				Tast_Precache("sound/actmod/i_act/am4","sound")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 47
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 49
-				Tast_Precache("sound/actmod/i_act/am4/fortnite","sound")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 55
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 56
-				Tast_Precache("sound/actmod/i_act/am4/pubg","sound")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 58
-				Tast_Precache("sound/actmod/i_act/am4/mmd","sound")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 59
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 60
-				Tast_Precache("models/actmod","model")
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 65
-			timer.Create(au,0.2,1,function() if IsValid(ply) then TC_c3()
-			end end) end end) end end) end end) end end) end end) end end) end end) end end) end end) end end) end end)
-		end
-		local function TC_c1()
-			if timer.Exists( au ) then timer.Remove( au ) end
-			timer.Create(au,0.2,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 1
-			timer.Create(au,FaTime and 0.2 or 1.5,1, function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 2
-				Get_net_NWBool()
-			timer.Create(au,0.8,1, function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 4
-			timer.Create(au,0.05,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 7
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 10
-				Set_Seq_restuo(A_AM.ActMod.GetMSS_Tab_cl)
-			timer.Create(au,FaTime and 0.5 or 2.5,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 16
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 18
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 20
-				local TabOK = A_AM.ActMod.GetMSS_Tab_cl
-				local ttab = string.format("%s|%s|%s|%s|%s|%s",TabOK["GetMDLSeq_AM4"],TabOK["GetMDLSeq_Dyn"],TabOK["GetMDLSeq_xdR"],TabOK["GetMDLSeq_wOS"],TabOK["GetPackAnimV"],TabOK["GetPackSounds"],TabOK["GetORG"])
-				ply:SetNW2String( "A_ActMod.GetMSS_Tab", ttab )
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 23
-			timer.Create(au,0.05,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 25
-			timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 35
-				if engine.ActiveGamemode() ~= "sandbox" or GetConVarNumber("actmod_cl_eloading") == 0 then
-					timer.Create(au,0.1,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 98
-					timer.Create(au,0.05,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse_Num = 100
-					timer.Create(au,0.5,1,function() if IsValid(ply) then A_AM.ActMod.A_ActMod_RedyUse = true
-						if IsValid(Actoji.Frame) then Actoji:Close("nOw") end
-					end end) end end) end end)
-				else
-					TC_c2()
-				end
-			end end) end end) end end) end end) end end) end end) end end) end end) end end) end end) end end)
-		end
-		TC_c1()
-	end
-end
-
 
 function A_AM.ActMod.ClServroC(ply,commit)
 	ply.ActMod_Taburlcommit = commit
@@ -1010,13 +890,8 @@ function A_AM.ActMod:ClRestuo(ftim)
 		A_AM.ActMod.ClServro(ply)
 		if timer.Exists( "AA_Reflsh" ) then timer.Remove( "AA_Reflsh" ) end
 		timer.Create("AA_Reflsh",60,0,function() if IsValid(ply) then A_AM.ActMod.ClServro(ply) end end)
-		A_AM.ActMod.ClServro(ply)
 		if ftim == "isHost" then ply.ActMod_PlyIsHost = true end
-		timer.Create("AA_Sutp_restuo",0.3,1,function()
-			if IsValid(ply) then
-				A_AM.ActMod:Tast_SvToCl_restuo(ply,ftim == "true" and true)
-			end
-		end)
+		A_AM.ActMod:Tast_SvToCl_restuo(ply, ftim == "true")
 	end
 end
 
@@ -1092,6 +967,7 @@ local function T_SvToCl_Tab(Tab)
 				A_AM.ActMod.GestureSystem:StopAllGestures(pl,0)
 			end
 		elseif GTab == "SvToCl_restuo" then
+			if istable(Tab[3]) then A_AM.ActMod.GetMSS_Tab = Tab[3] end
 			A_AM.ActMod:ClRestuo(Tab[2])
 		elseif GTab == "i_MenuTErr" and Tab[2] == "SGTab" then
 			local n = net.ReadUInt( 32 )
@@ -1116,7 +992,11 @@ local function T_SvToCl_Tab(Tab)
 			local strg = Tab[2]
 			A_AM.ActMod.GetMSS_Tab = A_AM.ActMod.GetMSS_Tab or {}
 			if istable(strg) then A_AM.ActMod.GetMSS_Tab = strg end
-			A_AM.ActMod.GetMSS_Tab_cl = A_AM.ActMod:aRSeq()
+			-- A server status update does not normally change local sequences.
+			local mounted = A_AM.ActMod.GetMSS_Tab_cl
+			if mounted.GetMDLSeq_AM4 ~= 2 or mounted.GetPackAnimV ~= 2 then
+				PublishSequences(A_AM.ActMod)
+			end
 		elseif GTab == "iError_cl" then
 			local strg = Tab[2]
 			A_AM.ActMod:SP_iError(pl,strg)

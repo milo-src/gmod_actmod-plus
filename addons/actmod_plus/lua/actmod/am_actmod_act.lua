@@ -1804,7 +1804,7 @@ end
 function A_AM.ActMod:A_GetNJoing( pl )
 	if IsValid( pl ) then
 		local tmD = pl:GetNWString( "A_ActMod.TmpDir","" )
-		if pl:GetNWString( "A_ActMod.TmpDir" ,"" ) ~= "" then
+		if tmD ~= "" then
 			local aTab = A_AM.ActMod.GTabActCoop[tmD]
 			if aTab and aTab["AlPly"] and aTab["AlPly"] > 0 then
 				local aN = aTab["AlPly"] <= pl:GetNWInt( "A_ActMod.GetNJoing" ,0 )
@@ -1819,20 +1819,22 @@ end
 
 
 local OW_PR_RA,OV_RA = 70,10
-local function A_FindDanceOwner(jPly, afn, tracerPos)
+local syncHitboxes = {0, 1, 4, 5, 6, 7}
+local function A_FindDanceOwner(jPly)
     if jPly:GetNWBool("A_AM.ActMod.OnHimself", false) then return jPly, 0 end
     local bOwner,bDist = nil,math.huge
+    local pos = jPly:GetPos()
     for _, p in player.Iterator() do
         if p == jPly then continue end
         if not p:A_ActMod_IsActing() or not p:A_ActModASync() then continue end
         if not p:GetNWBool("A_AM.ActMod.OnHimself", false) then continue end
-        local dTJoined = p:GetPos():Distance(jPly:GetPos())
+        local dTJoined = p:GetPos():DistToSqr(pos)
         if dTJoined < bDist then
             bDist = dTJoined
             bOwner = p
         end
     end
-    return bOwner, bestDist
+    return bOwner, math.sqrt(bDist)
 end
 local function A_SPOwner(hitEnt, owner, ownerD, tPos)
     if ownerD <= OV_RA then return true end
@@ -1848,14 +1850,13 @@ local function A_SPOwner(hitEnt, owner, ownerD, tPos)
     oMaxs = isvector(oMaxs) and oMaxs or Vector(16, 16, 72)
     return localPos.x >= oMins.x and localPos.x <= oMaxs.x and localPos.y >= oMins.y and localPos.y <= oMaxs.y and localPos.z >= oMins.z and localPos.z <= oMaxs.z
 end
-function A_AM.ActMod:aGetLookTPly( ply )
-    if not IsValid(ply) then return NULL end
+function A_AM.ActMod:aGetLookTPly(ply, tps)
+    if not IsValid(ply) or player.GetCount() < 2 then return NULL end
     if not ply:A_ActMod_IsActing() then
-        local a1,a2,a2
-        local AGHN,AGHM = ply:GetHull()
-        local Amins,Amaxs = Vector(-10,-10,0),Vector(10,10,15)
-        if isvector(AGHN) then Amins = AGHN end
-        if isvector(AGHM) then Amaxs = AGHM end
+        local a1,a2
+        local Amins,Amaxs = ply:GetHull()
+        if not isvector(Amins) then Amins = Vector(-10,-10,0) end
+        if not isvector(Amaxs) then Amaxs = Vector(10,10,15) end
         Amins.z = Amins.z/2  Amaxs.z = Amaxs.z/2
         if istable(tps) then
             if tps[1] then a1 = tps[1] end
@@ -1863,10 +1864,12 @@ function A_AM.ActMod:aGetLookTPly( ply )
         end
         local afn,start,AACop = A_AM.ActMod.msaf*1.5,a1 or ply:EyePos(),GetConVarNumber("actmod_sv_alowacop") > 0
         local endpos = a2 or start + ply:GetForward() * afn
+        local origin, rangeSqr = ply:GetPos(), afn * afn
         local afilter = function(ent)
-            if IsValid(ent) and not ent:IsPlayer() then return true end
-            if IsValid(ent) and (ent ~= ply and ent:GetOwner() ~= ply) and (ent ~= target and ent:GetOwner() ~= target)
-            and ent:IsPlayer() and ent:A_ActModASync() and ent:A_ActMod_IsActing() and ply:GetPos():Distance(ent:GetPos()) < afn then
+            if not IsValid(ent) then return false end
+            if not ent:IsPlayer() then return true end
+            if ent ~= ply and ent:GetOwner() ~= ply and ent:A_ActModASync()
+            and ent:A_ActMod_IsActing() and origin:DistToSqr(ent:GetPos()) < rangeSqr then
                 local TbS,p2TmpDir,EPly = ent.a_TabPlysTem,ent:GetNWString( "A_ActMod.TmpDir" ,"" ),ply:SteamID64() .."_#._".. ply:Nick()
                 if (AACop or p2TmpDir ~= "" and A_AM.ActMod.GTabActCoop and A_AM.ActMod.GTabActCoop[p2TmpDir] and (A_AM.ActMod.GTabActCoop[p2TmpDir]["joiningFPO"] or ent:GetNWBool( "A_AM.ActMod.OnHimself", false ) == true)) and (not istable(TbS) or TbS[EPly] and TbS[EPly]["H"]) then
                     return true else return false
@@ -1877,7 +1880,7 @@ function A_AM.ActMod:aGetLookTPly( ply )
         if IsValid(tr.Entity) and tr.Entity:IsPlayer() then
             local hitEnt = tr.Entity
             if not hitEnt:GetNWBool("A_AM.ActMod.OnHimself", false) then
-                local owner, ownerD = A_FindDanceOwner(hitEnt, afn, start)
+                local owner, ownerD = A_FindDanceOwner(hitEnt)
                 if IsValid(owner) then
                     if A_SPOwner(hitEnt, owner, ownerD, start) then return owner end
                     local p2TDi = hitEnt:GetNWString("A_ActMod.TmpDir", "")
@@ -1895,9 +1898,10 @@ function A_AM.ActMod:aGetLookTPly( ply )
         end
 
         for _, target in player.Iterator() do
-			if target == ply or not target:A_ActMod_IsActing() or not target:A_ActModASync() or target:GetPos():Distance(ply:GetPos()) > afn then continue end
-			for _, hitbox in ipairs({0, 1, 4, 5, 6, 7}) do
-				local bone = target:GetHitBoxBone(hitbox, target:GetHitboxSet())
+			if target == ply or not target:A_ActMod_IsActing() or not target:A_ActModASync() or target:GetPos():DistToSqr(origin) > rangeSqr then continue end
+			local hitboxSet = target:GetHitboxSet()
+			for _, hitbox in ipairs(syncHitboxes) do
+				local bone = target:GetHitBoxBone(hitbox, hitboxSet)
 				if bone then
 					local bonePos = target:GetBonePosition(bone)
 					local dist = util.DistanceToLine(start, endpos, bonePos)
@@ -1910,18 +1914,19 @@ function A_AM.ActMod:aGetLookTPly( ply )
 								return true
 							end
 							local GH1 = util.TraceHull({ start = start, endpos = bonePos, filter = afilter, mins = Amins/3, maxs = Amaxs/3, mask = MASK_SHOT_HULL })
-							local GH2 = util.TraceHull({ start = ply:GetPos(), endpos = target:GetPos(), filter = nfilter, mins = Amins/4, maxs = Amaxs/4, mask = MASK_SOLID })
-							if not GH1.Hit and not GH2.Hit then
-								local cEnt,rOwner = target,nil
+							if GH1.Hit then continue end
+							local GH2 = util.TraceHull({ start = origin, endpos = target:GetPos(), filter = nfilter, mins = Amins/4, maxs = Amaxs/4, mask = MASK_SOLID })
+							if not GH2.Hit then
+								local cEnt,rOwner,ownerDistance = target,nil,nil
 								if not target:GetNWBool("A_AM.ActMod.OnHimself", false) then
-									local owner, ownerD = A_FindDanceOwner(target, afn, start)
-									if IsValid(owner) then rOwner = owner cEnt = owner end
+									local owner, ownerD = A_FindDanceOwner(target)
+									if IsValid(owner) then rOwner, cEnt, ownerDistance = owner, owner, ownerD end
 								end
 								local p2TDi = cEnt:GetNWString("A_ActMod.TmpDir", "")
 								local isEligible = (AACop and (p2TDi == "" or not A_AM.ActMod.GTabActCoop[p2TDi]) or p2TDi ~= "" and A_AM.ActMod.GTabActCoop and A_AM.ActMod.GTabActCoop[p2TDi] and A_AM.ActMod:A_GetNJoing(cEnt) == true and (A_AM.ActMod.GTabActCoop[p2TDi]["joiningFPO"] or cEnt:GetNWBool("A_AM.ActMod.OnHimself", false) == true))
 								if isEligible then
 									if IsValid(rOwner) then
-										if A_SPOwner(target, rOwner, target:GetPos():Distance(rOwner:GetPos()), start) then return rOwner end
+										if A_SPOwner(target, rOwner, ownerDistance, start) then return rOwner end
 										return target
 									end
 									return target

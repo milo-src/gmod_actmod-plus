@@ -10,7 +10,6 @@ if Actoji and IsValid(Actoji.Underlay) then
 	Actoji.Underlay:Remove()
 end
 local function ReString(st, tam4) return A_AM.ActMod:ReString(st, tam4) end
-local function RvString(ara) return A_AM.ActMod:RvString(ara) end
 local function CTxtMos(Ow, IsH, Ty, txt, txf, aup) A_AM.ActMod:CTxtMos(Ow, IsH, Ty, txt, txf, aup) end
 local function aShowCopy(s) A_AM.ActMod:aShowCopy(s) end
 local function GActNewV(txt)
@@ -42,11 +41,74 @@ local function ScrTIx(list, targetIndex, spaceY, border)
 		list.TScroll.btnDown.DoClick = function( s ) s:GetParent():AddScroll( offsetY ) end
 	end
 end
-local function sf_txt(txt1,txt2)
-	if isstring(txt1) and isstring(txt2) and (txt1 == txt2 or string.find(txt1,txt2)) then
-		return true
+-- actmod_reloadact replaces GTabActO, invalidating both indexes.
+local indexedActs, categories, icons
+local function IconCatalog()
+	local mod = A_AM.ActMod
+	if indexedActs == mod.GTabActO and categories then return categories, icons end
+
+	indexedActs, categories, icons = mod.GTabActO, {}, {}
+	local taunts, seen = {}, {}
+	for _, id in pairs(mod.ActGmod) do taunts[id] = true end
+	local function add(tab, name)
+		categories[tab] = categories[tab] or {}
+		table.insert(categories[tab], name)
 	end
-	return false
+	local function scan(path, custom)
+		for _, fileName in ipairs(file.Find("materials/" .. path .. "/*.png", "GAME") or {}) do
+			local name = string.lower(fileName)
+			local id = ReString(name)
+			local key = custom and "amod_cumact_" .. id or id
+			local act = indexedActs[key]
+			if act and not seen[name] then
+				seen[name] = true
+				icons[#icons + 1] = {name = name, id = id, key = key}
+				if custom then
+					local class = act.class
+					if isnumber(class) and act.GetName then
+						-- Custom folders 1..8, built-in packs 41..43, named packs 71+.
+						if class >= 71 then
+							add(class - 1, name)
+						elseif class >= 41 and class <= 44 then
+							add(class, name)
+						elseif class >= 1 and class <= 10 then
+							add(class + 49, name)
+						end
+					end
+				else
+					if taunts[id] then add(1, name) end
+					if name:sub(1, 5) == "amod_" then
+						local tab = name:sub(1, 10) == "amod_pubg_" and 11
+							or name:sub(1, 12) == "amod_mixamo_" and 10
+							or name:sub(1, 9) == "amod_mmd_" and 6
+							or name:sub(1, 14) == "amod_fortnite_" and 7 or 5
+						add(tab, name)
+					end
+				end
+			end
+		end
+	end
+	scan(ASettings.IconsActs, false)
+	scan("actmod/cumact", true)
+	return categories, icons
+end
+
+local function SearchIcons(query)
+	local mod = A_AM.ActMod
+	local _, catalog = IconCatalog()
+	local matches = {}
+	query = string.lower(query):gsub("%s+$", "")
+	local function contains(text)
+		return isstring(text) and string.find(string.lower(text), query, 1, true)
+	end
+	for _, icon in ipairs(catalog) do
+		local alias = mod.tmpE[icon.id]
+		if contains(icon.name) or contains(mod:ReNameAct(icon.key))
+			or (alias and (contains(alias[1]) or contains(alias[2]) or contains(mod:ReNameAct(alias[1])))) then
+			matches[#matches + 1] = icon.name
+		end
+	end
+	return matches
 end
 
 local function MarkNew_TabDataRn(str)
@@ -232,6 +294,7 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 		ScrTIx(List, 2, self.ScaleIconsDEG / 4, List:GetBorder())
         for _, v in pairs(Buttons or {}) do
             v:SetSize(self.ScaleIconsDEG, self.ScaleIconsDEG)
+            if IsValid(v.aanu) then v.aanu:SetSize(self.ScaleIconsDEG - 10, self.ScaleIconsDEG - 10) end
         end
     end
 
@@ -642,9 +705,6 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 				end
             end
         end
-		if self.Underlay.Finding and self.Underlay.Finding == true then
-			draw.SimpleText(". . . . .", "CloseCaption_Bold", w / 2, h / 2, color_white, 1, 1)
-		end
     end
     local b = Scroll:GetVBar()
     function b.btnUp:Paint(w, h) draw.RoundedBox(w/2, 0, 0, w, h, Color(150, 150, 250, 150)) end
@@ -681,6 +741,28 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
         end
     end
 
+    local gradient = Material("gui/gradient_up", "noclamp smooth")
+    local walkIcon = Material("actmod/imenu/ic_g.png", "noclamp smooth")
+    local avs = GetConVar("actmod_sv_avs")
+    local favorites, favoriteNames
+    local function RefreshButton(s, now)
+        local mod = A_AM.ActMod
+        if favorites ~= Actoji.AETData then
+            favorites, favoriteNames = Actoji.AETData, {}
+            for _, name in pairs(favorites or {}) do favoriteNames[name] = true end
+        end
+        s.aFrvl = mod.clo_IMeun_Num ~= 20 and favoriteNames and favoriteNames[s.file]
+        s.GLok = not ava and avs:GetInt() > 0 and mod:LokTabData(ply, mod.ActLck, s.actID)
+        s.GLokC = s.GLok and 100 or 0
+        s.isNeew = GActNewV(s.actID) and not mod:ATabData(mod.cl_TmpDatanew, s.actID)
+        local blocked = mod:IsDanceBlacklisted(s.file)
+        if blocked ~= s.blocked then
+            s.blocked = blocked
+            s:SetCursor(blocked and "arrow" or "hand")
+        end
+        s.tt = now + 0.8
+    end
+
     local function MakeButton(Name)
         local ListItem = List:Add("DButton")
         table.insert(Buttons, ListItem)
@@ -690,30 +772,29 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 		ListItem.tkkl = 0
 		ListItem.tkklMax = 600
 		ListItem.Material = Material(A_AM.ActMod:RIPng(Name), "noclamp smooth")
-		ListItem.isNeew = GActNewV(ReString(Name)) and A_AM.ActMod:ATabData(A_AM.ActMod.cl_TmpDatanew, ReString(Name)) == false
-		ListItem.ReName = A_AM.ActMod:ReNameAct(ReString(Name))
+		local shv = ReString(Name)
+		ListItem.actID = shv
+		ListItem.ReName = A_AM.ActMod:ReNameAct(shv)
 		ListItem.txtwa = A_AM.ActMod.aGetTextSize(ListItem.ReName,"CreditsOutroText")
 		
-        local shv = ReString(Name)
-		local IsBLocd = A_AM.ActMod:IsDanceBlacklisted(Name)
 		local vt = "amod_cumact_".. shv
         local GTabActO = A_AM.ActMod.GTabActO[shv]
         local GTabActO_CTA = A_AM.ActMod.GTabActO[vt]
 		ListItem.isG = (GTabActO_CTA and isnumber(GTabActO_CTA["NoStop"]) and GTabActO_CTA["NoStop"] == 63) or (GTabActO and isnumber(GTabActO["NoStop"]) and GTabActO["NoStop"] == 63)
-		if IsBLocd and not ListItem.SCurr then ListItem.SCurr = true ListItem:SetCursor("arrow") end
 
         ListItem.DoRightClick = function(s)
+            RefreshButton(s, CurTime())
             if IsValid(self.Underlay.Cmenu) then self.Underlay.Cmenu:Remove() end
 			local ATData = {}
 			local ATDataNew = A_AM.ActMod:LoadEmts("savefvit",{"Actojifavo"},function(t,g) A_AM.ActMod:RCFi(t,g) end)
 			if ATDataNew and istable(ATDataNew) then ATData = ATDataNew end
 			self.Underlay.Cmenu = DermaMenu()
-			if not IsBLocd then
+			if not s.blocked then
 				self.Underlay.Cmenu:AddOption( "---->", function()
-					if IsBLocd or not Name then return end
+					if A_AM.ActMod:IsDanceBlacklisted(Name) or not Name then return end
 					if A_AM.ActMod:GetReadyFUse(ply) ~= true or not A_AM.ActMod:aIsRdy(ply) then return end
 					if hook.Call("ActMod_CantSCAct",nil,ply,"StartAct---->") == true then return end
-					if GetConVar("actmod_sv_avs"):GetInt() > 0 and A_AM.ActMod:LokTabData(LocalPlayer(), A_AM.ActMod.ActLck, ReString(Name)) == true then
+					if GetConVar("actmod_sv_avs"):GetInt() > 0 and A_AM.ActMod:LokTabData(LocalPlayer(), A_AM.ActMod.ActLck, shv) == true then
 						surface.PlaySound("actmod/s/lock.mp3")
 						if IsValid(List.txh) then List.txh:Remove() end
 						List.txh = vgui.Create("DLabel", ListItem)
@@ -785,14 +866,11 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 			self.Underlay.Cmenu:Open()
         end
 		
-        if GetConVar("actmod_sv_avs"):GetInt() > 0 and not ava and A_AM.ActMod:LokTabData(ply, A_AM.ActMod.ActLck, ReString(ListItem.file)) == true then
-            ListItem.GLok = true ListItem.GLokC = 100 else ListItem.GLok = false ListItem.GLokC = 0
-        end
-
         ListItem.DoClick = function(s)
+            RefreshButton(s, CurTime())
             if s.GLok == true then AS(s) return end
 			if IsValid(self.Underlay.modelmenu) then self.Underlay.modelmenu:Remove() end
-			local tn = ReString(s.file)
+			local tn = shv
 			local aNSlot = self.Underlay.Slot
             if aNSlot == 1001 and isS and self.Underlay.Dled then
                 isS.str = s.file
@@ -827,25 +905,26 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 
         ListItem.Paint = function(s, w, h)
             if not s.Material then return end
-			local aRFT,CTe = RealFrameTime(),CurTime()
-            if s:IsHovered() then
+			local aRFT, CTe, hovered = RealFrameTime(), CurTime(), s:IsHovered()
+            -- Clipped rows need no badge updates. Clicks always check live state.
+            if not s.tt or CTe >= s.tt then RefreshButton(s, CTe) end
+            if hovered then
 				if s.noR then
 					if (s.ntimr or 0) < CTe then s.tkkl = math.max(s.tkkl - aRFT * 500,0) end
 				else
 					s.tkkl = math.min(s.tkkl + aRFT * 500,s.tkklMax)
 					s.ntimr = CTe + 0.3
 				end
-			end
-            if s:IsHovered() then
                 if s:IsDown() then
                     s.amov2 = math.Round(Lerp(19 * aRFT, s.amov2+0.001, h / 2),3)
                 else
                     s.amov2 = math.Round(Lerp(15 * aRFT, s.amov2-0.001, 0),3)
                 end
                 s.amov1 = math.Round(Lerp(15 * aRFT, s.amov1+0.001, 100),3)
-            else
+            elseif s.amov1 ~= 0 or s.amov2 ~= 0 then
                 s.amov1 = math.Round(Lerp(14 * aRFT, s.amov1-0.001, 0),3)
                 s.amov2 = math.Round(Lerp(16 * aRFT, s.amov2-0.001, 0),3)
+                if s.amov1 <= 0 and s.amov2 <= 0 then s.amov1, s.amov2 = 0, 0 end
             end
             if s.amov1 > 0 then
 				local aa = math.Clamp((s.tkkl*1.5-s.tkklMax*0.8)/255,0,1)
@@ -855,20 +934,20 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 				if aa == 1 then
 					draw.RoundedBox(w / 16, 5, 5, w-10, h-10, Color(60,70,80,255))
 					surface.SetDrawColor(Color(140,200,255,255))
-					surface.SetMaterial(Material("gui/gradient_up", "noclamp smooth"))
+					surface.SetMaterial(gradient)
 					surface.DrawTexturedRect(5, 5, w - 10, h - 10)
 				else
 					draw.RoundedBox(w / 16, 5, 5, w-10, h-10, Color(60,70,80,255*aa))
 					surface.SetDrawColor(Color(140,200,220,math.Clamp(s.tkkl*2-s.tkklMax*0.9,0,255)))
-					surface.SetMaterial(Material("gui/gradient_up", "noclamp smooth"))
+					surface.SetMaterial(gradient)
 					surface.DrawTexturedRect(5, 6+(h-10)*(1-aa), w - 10, (h - 10)*aa)
 				end
 			end
-            if s.isNeew and not s:IsHovered() then
+            if s.isNeew and not hovered then
 				draw.RoundedBox(w / 2, 0, 0, w, h, Color(255, 255, 0, math.max(15 + (25 * math.sin(CTe * 8)), 0)))
             end
 			local aalp = math.Clamp(s.tkklMax-s.tkkl,0,255)
-            surface.SetDrawColor(Color(255,255,255,aalp))
+            surface.SetDrawColor(255,255,255,aalp)
 			if not s.t22 or s.noR then
 				if s.isG then
 					local hw,AlpBse = self.ScaleIconsDEG*0.6,170
@@ -879,14 +958,14 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 					surface.SetMaterial(s.Material)
 					surface.DrawTexturedRect(cw+3,ch+3,zw-6,zh-6)
 					surface.SetDrawColor(255, 255, 255, aalp*Aclor)
-					surface.SetMaterial(Material("actmod/imenu/ic_g.png", "noclamp smooth"))
+					surface.SetMaterial(walkIcon)
 					surface.DrawTexturedRect(cw+3,zh/2,zw-6,zh/2-2)
 				else
 					surface.SetMaterial(s.Material)
-					if s:IsHovered() then surface.DrawTexturedRect(2, 2, w-4, h-4) else surface.DrawTexturedRect(5, 5, w - 10, h - 10) end
+					if hovered then surface.DrawTexturedRect(2, 2, w-4, h-4) else surface.DrawTexturedRect(5, 5, w - 10, h - 10) end
 				end
 			end
-			if IsBLocd then
+			if s.blocked then
 				local aw = h*0.6
 				local Aclor = math.Clamp( 1+1.2*math.sin(CTe*4) ,0.2,0.7 )
 				surface.SetDrawColor(255, 255, 255, aalp*Aclor)
@@ -895,7 +974,7 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 			end
 
             if s.GLok == true then
-				surface.SetDrawColor(Color(255, 255, 255, s:IsHovered() and 140 or 55))
+				surface.SetDrawColor(Color(255, 255, 255, hovered and 140 or 55))
                 local acw = math.max(0, math.min(30, 30 + (30 * math.sin(CTe * 3))))
                 surface.SetMaterial(a_m_lck)
                 surface.DrawTexturedRect(20 + acw / 2, 20 + acw / 2, h - 40 - acw, h - 40 - acw)
@@ -906,7 +985,7 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
                 surface.SetMaterial(a_m_nw)
                 surface.DrawTexturedRect(0, -3 + (3 * math.sin(CTe * 3)), 20, 20)
             end
-            surface.SetDrawColor(Color(255,255,255,math.Clamp(s.tkklMax-s.tkkl,0,255)))
+            surface.SetDrawColor(255,255,255,aalp)
             if s.aFrvl then
                 surface.SetMaterial(a_m_ftd)
 				surface.DrawTexturedRect(w-20, 0, 20, 20)
@@ -914,7 +993,7 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 			
 			local aa = math.Clamp( (aalp*3) ,0,255)
 			local wa = math.min( s.txtwa + 14 ,w)
-			draw.RoundedBox(0, w/2-wa/2, h-12,wa,12, s:IsHovered() and Color(0,0,50,aa) or Color(0,0,0,100))
+			draw.RoundedBox(0, w/2-wa/2, h-12,wa,12, hovered and Color(0,0,50,aa) or Color(0,0,0,100))
 			if s.txtwa > w then
 				draw.ScrollingText(s.ReName, "CreditsOutroText", 0, h-7, Color(255,255,255,aa), 0,1 ,w,s,2,Name)
 			else
@@ -922,30 +1001,7 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 			end
         end
 
-		ListItem.aanu = vgui.Create("DLabel", ListItem)
-		ListItem.aanu:SetSize(ListItem:GetWide()-10, ListItem:GetTall()-10)
-		ListItem.aanu:SetPos(5, 5)
-		ListItem.aanu:SetText("")
-		ListItem.aanu:SetAlpha(0)
-		ListItem.aFrvl = false
-		ListItem.tt = CurTime() + 0.3
-		ListItem.Think = function(s)
-			if (s.tt or 0) < CurTime() then
-				s.tt = CurTime() + 0.8
-				ListItem.aanu:SetSize(ListItem:GetWide()-10, ListItem:GetTall()-10)
-				if A_AM.ActMod.clo_IMeun_Num ~= 20 and A_AM.ActMod.Actoji.AETData and A_AM.ActMod:ATabData(A_AM.ActMod.Actoji.AETData, Name) == true then
-					s.aFrvl = true else s.aFrvl = false
-				end
-				if GetConVar("actmod_sv_avs"):GetInt() > 0 and not ava and A_AM.ActMod:LokTabData(ply, A_AM.ActMod.ActLck, ReString(s.file)) == true then
-					s.GLok = true s.GLokC = 100 else s.GLok = false s.GLokC = 0
-				end
-				s.isNeew = GActNewV(ReString(s.file)) and A_AM.ActMod:ATabData(A_AM.ActMod.cl_TmpDatanew, ReString(s.file)) == false
-				IsBLocd = A_AM.ActMod:IsDanceBlacklisted(Name)
-				if IsBLocd and not ListItem.SCurr then ListItem.SCurr = true ListItem:SetCursor("arrow") elseif not IsBLocd and ListItem.SCurr then ListItem.SCurr = false ListItem:SetCursor("hand") end
-			end
-		end
-		
-		ListItem.aanu.Paint = function ( ste, w, h )
+		ListItem.PaintOver = function(s, w, h)
 			if ListItem:IsHovered() then
 				if ListItem.modelmenu and IsValid(ListItem.modelmenu) and ListItem.modelmenu:GetEntity() then
 					if not ListItem.t22 then
@@ -957,6 +1013,14 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 				elseif not ListItem.noR and ListItem.tkkl >= ListItem.tkklMax*0.9 then
 					if IsValid(self.Underlay.modelmenu) then self.Underlay.modelmenu:Remove() end
 					if string.sub(Name,1,9 ) ~= "amod_cum_" then
+						-- Allocate a preview host only after a sustained hover.
+						if not IsValid(s.aanu) then
+							s.aanu = vgui.Create("DLabel", s)
+							s.aanu:SetSize(w - 10, h - 10)
+							s.aanu:SetPos(5, 5)
+							s.aanu:SetText("")
+							s.aanu:SetAlpha(0)
+						end
 						self.Underlay.modelmenu = vgui.Create("AM4_DModelPreview", ListItem.aanu)
 						self.Underlay.modelmenu:SetVisible(false)
 						local aModelmenu = self.Underlay.modelmenu
@@ -1007,7 +1071,7 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 						end
 					end
 				end
-			elseif not ListItem:IsHovered() and not LocalPlayer().ActMod_cl_MisDragging then
+			elseif (s.tkkl > 0 or s.modelmenu or s.t22) and not LocalPlayer().ActMod_cl_MisDragging then
 				if ListItem.t22 then ListItem.t22 = false ListItem.noR = nil ListItem.tkkl = 0
 					ListItem:SetCursor("hand")
 				elseif ListItem.tkkl > 0 then ListItem.tkkl = 0
@@ -1020,72 +1084,52 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 		end
     end
 
+	-- Populate visible rows first. A tab change replaces the one pending job.
+	local function FillList(names)
+		local target, tab, index = List, A_AM.ActMod.clo_IMeun_Num, 1
+		local job = "AMPlus.CatalogButtons"
+		hook.Remove("Think", job)
+		local function batch()
+			if not IsValid(Panel) or not IsValid(target) or List ~= target or tab ~= A_AM.ActMod.clo_IMeun_Num then
+				hook.Remove("Think", job)
+				return
+			end
+			local deadline = SysTime() + 0.0015
+			for i = 1, 32 do
+				local name = names[index]
+				if not name then
+					hook.Remove("Think", job)
+					return
+				end
+				index = index + 1
+				MakeButton(name)
+				if SysTime() >= deadline then break end
+			end
+		end
+		hook.Add("Think", job, batch)
+		batch()
+	end
+
 	self.Underlay.Spawnacti = function()
-        local Actimenu = {}
-        local Yt = A_AM.ActMod.clo_IMeun_Num
-		local aatimlst = 0
-		if istable(A_AM.ActMod.TimList) and not table.IsEmpty(A_AM.ActMod.TimList) then
-			for k, v in pairs(A_AM.ActMod.TimList) do if timer.Exists( v ) then timer.Remove( v ) end end
-		end
-		A_AM.ActMod.TimList = {}
-		A_AM.ActMod.Yt = Yt
-		if Yt == 20 then
-			local ATDa = {}
-			local ATDNew = A_AM.ActMod:LoadEmts("savefvit",{"Actojifavo"},function(t,g) A_AM.ActMod:RCFi(t,g) end)
-			if istable(ATDNew) then
-				for k, v in pairs(ATDNew) do
-					aatimlst = aatimlst+0.01
-					v = v:gsub("%s+$", "")
-					local vt = ("amod_cumact_".. ReString(v)):gsub("%s+$", "")
-					local addnati = "aactmod_timlist_".. tostring(aatimlst)
-					timer.Create(addnati,aatimlst,1,function()
-						if Panel and IsValid(Panel) and A_AM.ActMod.Yt == Yt and (A_AM.ActMod.GTabActO[ReString(v)] or A_AM.ActMod.GTabActO[vt]) then MakeButton(v) end
-						if istable(A_AM.ActMod.TimList) and #A_AM.ActMod.TimList > 1 and k == #A_AM.ActMod.TimList then A_AM.ActMod.TimList = {} end
-					end)
-					table.insert(A_AM.ActMod.TimList,addnati)
+		local mod = A_AM.ActMod
+		local tab = mod.clo_IMeun_Num
+		if tab == 20 then
+			local favorites = mod:LoadEmts("savefvit", {"Actojifavo"}, function(t,g) mod:RCFi(t,g) end)
+			local names = {}
+			if istable(favorites) then
+				for _, name in ipairs(favorites) do
+					name = name:gsub("%s+$", "")
+					local id = ReString(name)
+					if mod.GTabActO[id] or mod.GTabActO["amod_cumact_" .. id] then names[#names + 1] = name end
 				end
 			end
+			FillList(names)
+		elseif tab == 15 then
+			FillList(mod.FindIt or {})
 		else
-			if Yt > 69 or Yt > 40 and Yt < 60 then
-				for ki, v in pairs(file.Find("materials/actmod/cumact/*.png", "GAME")) do
-					local ve = v:gsub("%s+$", "")
-					local vt = "amod_cumact_".. ReString(v)
-					vt = string.lower(vt:gsub("%s+$", ""))
-					if not table.HasValue(Actimenu, v) and A_AM.ActMod.GTabActO[vt] and A_AM.ActMod.GTabActO[vt]["class"] and A_AM.ActMod.GTabActO[vt]["class"] == Yt-(Yt > 69 and -1 or Yt > 40 and Yt < 45 and 0 or 49) and A_AM.ActMod.GTabActO[vt]["GetName"] then
-						table.insert(Actimenu, string.lower(v))
-					end
-				end
-			else
-				for _, v in pairs(file.Find("materials/" .. ASettings["IconsActs"] .. "/*.png", "GAME")) do
-					v = string.lower(v)
-					local ve = ReString(v)
-					if not table.HasValue(Actimenu, v) and A_AM.ActMod.GTabActO[ve] then
-						if ( Yt == 1 and A_AM.ActMod:ATabData(A_AM.ActMod.ActGmod, ReString(v)) == true )
-						or ( Yt == 5 and (string.sub(v,1,5) == "amod_" or string.sub(v,1,9) == "amod_am4_" or string.sub(v,1,7) == "amod_m_") and string.sub(v,1,10) ~= "amod_pubg_" and string.sub(v,1,12) ~= "amod_mixamo_" and string.sub(v,1,9) ~= "amod_mmd_" and string.sub(v,1,14) ~= "amod_fortnite_" )
-						or ( Yt == 11 and string.sub(v,1,10) == "amod_pubg_" )
-						or ( Yt == 10 and string.sub(v,1,12) == "amod_mixamo_" )
-						or ( Yt == 6 and string.sub(v,1,9) == "amod_mmd_" )
-						or ( Yt == 7 and string.sub(v,1,14) == "amod_fortnite_" ) then
-							table.insert(Actimenu, v)
-						elseif Yt == 15 then
-							if A_AM.ActMod.FindIt and istable(A_AM.ActMod.FindIt) then
-								Actimenu = A_AM.ActMod.FindIt
-							end
-						end
-					end
-				end
-			end
-			for k, v in pairs(Actimenu or {}) do
-				aatimlst = aatimlst+0.01
-				local addnati = "aactmod_timlist_".. tostring(aatimlst)
-				timer.Create(addnati,aatimlst,1,function()
-					if Panel and IsValid(Panel) and A_AM.ActMod.Yt == Yt then MakeButton(v) end
-					if A_AM.ActMod.TimList and istable(A_AM.ActMod.TimList) and #A_AM.ActMod.TimList > 1 and k == #A_AM.ActMod.TimList then A_AM.ActMod.TimList = {} end
-				end)
-				table.insert(A_AM.ActMod.TimList,addnati)
-			end
+			FillList(IconCatalog()[tab] or {})
 		end
-    end
+	end
 
     self.Underlay.Spawnacti()
     self.Underlay.Passq = vgui.Create("DLabel", Panel)
@@ -1338,7 +1382,6 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
         txtbar:SetText("") txtbar:SetConVar("actmod_cl_stext")
     end
 
-    self.Underlay.Finding = false
     local DBu = vgui.Create("DButton", rh)
     DBu:SetPos(rh:GetWide() - 26, Gh)
     DBu:SetSize(25, 25)
@@ -1347,9 +1390,7 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
     DBu.Paint = function(ste, w, h)
         surface.SetDrawColor(color_white)
 
-        if self.Underlay.Finding == true then
-            surface.SetMaterial(Material("icon16/folder_magnify.png", "noclamp smooth"))
-        elseif ste:IsDown() then
+        if ste:IsDown() then
             surface.SetMaterial(Material("icon16/zoom.png", "noclamp smooth"))
         elseif ste:IsHovered() then
             surface.SetMaterial(Material("icon16/magnifier_zoom_in.png", "noclamp smooth"))
@@ -1361,7 +1402,6 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
     end
 
     DBu.DoClick = function(ss)
-	 if self.Underlay.Finding == true then return end
         if A_AM.ActMod.clo_IMeun_Num ~= 15 then
             A_AM.ActMod.clo_IMeun_Num = 15
             Passq:SetAlpha(255)
@@ -1382,69 +1422,8 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
         List:SetSize(Scroll:GetWide(), Scroll:GetTall())
         List:SetSpaceY(self.ScaleIconsDEG / 4)
         List:SetSpaceX(self.ScaleIconsDEG / 4)
-		A_AM.ActMod.FindIt = {}
-		self.Underlay.Finding = true
-		timer.Create("AaA_finding",0.01,1,function()
-			if IsValid(ply) then
-				local gcvs = string.lower(GetConVarString("actmod_cl_stext"))
-				gcvs = gcvs:gsub("%s+$", "")
-				for _, gv in pairs(file.Find("materials/" .. ASettings["IconsActs"] .. "/*.png", "GAME")) do
-					local v = string.format("%s",tostring(string.lower(gv)))
-					if not table.HasValue(A_AM.ActMod.FindIt, v) then
-						if A_AM.ActMod.clo_IMeun_Num == 15 then
-							v = v:gsub("%s+$", "")
-							local aE = A_AM.ActMod.tmpE[ ReString(v) ] and table.Copy(A_AM.ActMod.tmpE[ ReString(v) ])
-							if aE and aE[1] and aE[2] then
-								aE[1] = string.lower(aE[1]) aE[2] = string.lower(aE[2])
-								local ytxt = string.lower(A_AM.ActMod:ReNameAct( aE[1] ))
-								if sf_txt(aE[1],gcvs) or sf_txt(aE[2],gcvs) or sf_txt(ytxt,gcvs) then
-									table.insert(A_AM.ActMod.FindIt, v) continue
-								end
-							end
-							local isGetTbl = A_AM.ActMod.tNamsAct[ A_AM.ActMod:TrgmaNams( v ) ]
-							if isGetTbl then
-								for gk, gav in pairs( isGetTbl ) do
-									local av = string.lower(gav)
-									local k = string.lower(gk)
-									if string.find(RvString(ReString(v)), k) and A_AM.ActMod:ATabData(A_AM.ActMod.FindIt, v) == false then
-										if sf_txt(av,gcvs) then
-											table.insert(A_AM.ActMod.FindIt, v) continue
-										end
-									end
-								end
-								if string.find(v, gcvs) and A_AM.ActMod:ATabData(A_AM.ActMod.FindIt, v) == false then
-									table.insert(A_AM.ActMod.FindIt, v)
-								end
-							end
-						end
-					end
-				end
-				for _, gv in pairs(file.Find("materials/actmod/cumact/*.png", "GAME")) do
-					local v = string.format("%s",tostring(string.lower(gv)))
-					local vt = "amod_cumact_".. ReString(v)
-					if not table.HasValue(A_AM.ActMod.FindIt, v) and A_AM.ActMod.GTabActO[vt] and A_AM.ActMod.GTabActO[vt]["class"] then
-						if A_AM.ActMod.clo_IMeun_Num == 15 then
-							local vg = v:gsub("%s+$", "")
-							local aE = A_AM.ActMod.tmpE[ ReString(vg) ] and table.Copy(A_AM.ActMod.tmpE[ ReString(vg) ])
-							if istable(aE) and not table.IsEmpty(aE) and aE[1] and aE[2] then
-								aE[1] = string.lower(aE[1]) aE[2] = string.lower(aE[2])
-								local ytxt = string.lower(A_AM.ActMod:ReNameAct( aE[1] ))
-								if sf_txt(aE[1],gcvs) or sf_txt(aE[2],gcvs) or sf_txt(ytxt,gcvs) then
-									table.insert(A_AM.ActMod.FindIt, v)
-								end
-							end
-						end
-					end
-				end
-				for k, v in pairs(A_AM.ActMod.FindIt or {}) do MakeButton(v) end
-				if IsValid(ply) and IsValid(self.Underlay) then self.Underlay.Finding = false end
-				timer.Create("AaA_finding",0.6,1,function()
-					if IsValid(ply) and IsValid(self.Underlay) then
-						self.Underlay.Finding = false
-					end
-				end)
-			end
-		end)
+		A_AM.ActMod.FindIt = SearchIcons(GetConVarString("actmod_cl_stext"))
+		FillList(A_AM.ActMod.FindIt)
     end
 
     Wnds_CheckBox1(295, -2, 165, 25, 30, 5, 25, 25, aR:T("LReplace_BxSModel"), "actmod_cl_background", "icon16/image.png", "icon16/photo.png")
@@ -1734,9 +1713,7 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 				List:SetSize(Scroll:GetWide(), Scroll:GetTall())
 				List:SetSpaceY(self.ScaleIconsDEG / 4)
 				List:SetSpaceX(self.ScaleIconsDEG / 4)
-				for k, v in pairs(A_AM.ActMod.FindIt or {}) do
-					MakeButton(v)
-				end
+				FillList(A_AM.ActMod.FindIt or {})
 			end
 		elseif A_AM.ActMod.clo_Select_Bace ~= data then
 			if IsValid(self.Underlay.IBu0) then self.Underlay.IBu0:Remove() end

@@ -110,15 +110,11 @@ local function ToIndexedTable(tbl,maxCount)
 end
 local function SanitizeIconsAllTable(tbl)
     if not istable(tbl) then return false end
-	local TmpTab = table.Copy(tbl)
-	for Gk, Gv in pairs(TmpTab) do
+	for Gk, Gv in pairs(tbl) do
 		if (Gk ~= "ActModBy" and Gk ~= "ActModDataV" and Gk ~= "DatU" and Gk ~= "DatF" and Gk ~= "Actojifavo" and Gk ~= "ActojiDNew1" and Gk ~= "TimeString") and istable(Gv) then
-			local num,maxCount = 0,8
-			if Gk == "ActojiDialh" then maxCount = 10 end
-			tbl[Gk] = ToIndexedTable(tbl[Gk],maxCount)
+			tbl[Gk] = ToIndexedTable(Gv, Gk == "ActojiDialh" and 10 or 8)
 		end
-    end
-	TmpTab = nil
+	end
 	return true
 end
 
@@ -433,6 +429,26 @@ function A_AM.ActMod:ListGInfoAct(IDName)
 		end
 	end
 end
+-- All menu slots share the same JSON. Invalidate on writes, and read a
+-- fresh snapshot next frame so external edits are picked up as well.
+local slotFrame, slotData
+local function ReadMenuData(name)
+	local slots = name == A_AM.ActMod.TNSav.savemots
+	if slots and slotFrame == FrameNumber() then return slotData end
+	local path = "actmod/" .. name .. ".json"
+	if not file.Exists(path, "DATA") then return end
+	local ok, data = pcall(function() return util.JSONToTable(file.Read(path, "DATA")) end)
+	if not ok or not istable(data) or table.IsEmpty(data) then return end
+	SanitizeIconsAllTable(data)
+	if slots then slotFrame, slotData = FrameNumber(), data end
+	return data
+end
+
+local function WriteMenuData(name, data)
+	if name == A_AM.ActMod.TNSav.savemots then slotFrame, slotData = nil, nil end
+	file.Write("actmod/" .. name .. ".json", util.TableToJSON(data, true))
+end
+
 local function CFileEmts(NFile,TData,Atable,callback)
 	if NFile and isstring(NFile) then
 		if Atable and istable(Atable) or TData then
@@ -519,7 +535,7 @@ local function CFileEmts(NFile,TData,Atable,callback)
 				}
 			end
 			if Atable then ATData = Atable end
-			file.Write("actmod/".. NFile ..".json",util.TableToJSON(ATData,true))
+			WriteMenuData(NFile, ATData)
 			timer.Create( "RunSavFile0", 0.3, 1, function()
 				if file.Exists("actmod/".. NFile ..".json","DATA") then OKSav = 1 end
 				if callback then callback(NFile,OKSav) end
@@ -539,7 +555,8 @@ function A_AM.ActMod:ReAddEmts(NFile,TData,Atable,callback)
 			local ATData = {}
 			pcall(function() aFile = file.Read("actmod/".. NFile ..".json", "DATA") end)
 			if (aFile != nil) then
-				pcall(function() if istable(util.JSONToTable(aFile)) then ATData = util.JSONToTable(aFile) end end)
+				local ok, data = pcall(util.JSONToTable, aFile)
+				if ok and istable(data) then ATData = data end
 				if istable(Atable) or istable(TData) and (TData[1] and TData[2] or istable(TData[1]) and TData[2] == "tab") then
 					if ATData and not table.IsEmpty(ATData) then
 						local OKSav,tsf = 0,false
@@ -565,7 +582,7 @@ function A_AM.ActMod:ReAddEmts(NFile,TData,Atable,callback)
 						ATData["DatU"]["Timestamp"] = os.time()
 						ATData["DatU"]["TimeString"] = os.date( "%I:%M:%S %p  - %Y/%m/%d" , os.time() )
 						SanitizeIconsAllTable(ATData)
-						file.Write("actmod/".. NFile ..".json",util.TableToJSON(ATData,true))
+						WriteMenuData(NFile, ATData)
 						timer.Create( "RunSavFile1", 0.3, 1, function()
 							if file.Exists("actmod/".. NFile ..".json","DATA") then OKSav = 2 end
 							if callback then callback(NFile,OKSav) end
@@ -600,27 +617,13 @@ A_AM.ActMod.aNTyp = {
 }
 
 function A_AM.ActMod:GetSTabEts()
-	local NFile = A_AM.ActMod.TNSav["savemots"]
-	if file.Exists("actmod/".. NFile ..".json", "DATA") then
-		local aFile
-		local ATData = {}
-		pcall(function() aFile = file.Read("actmod/".. NFile ..".json", "DATA") end)
-		if aFile then
-			pcall(function() if istable(util.JSONToTable(aFile)) then ATData = util.JSONToTable(aFile) end end)
-			if istable(ATData) and not table.IsEmpty(ATData) then
-				local Addd = {}
-				for k, v in pairs(ATData) do
-					if (k=="ActojiDial"or k=="ActojiDial2"or k=="ActojiDial3"or k=="ActojiDial4"or k=="AVRDal5"or k=="AVRDal6"or k=="AVRDal7"or k=="AVRDal8") then
-						Addd[k] = v
-					end
-				end
-				return Addd
-			end
-			return
-		end
-		return
+	local data = ReadMenuData(self.TNSav.savemots)
+	if not data then return end
+	local dials = {}
+	for _, key in ipairs({"ActojiDial", "ActojiDial2", "ActojiDial3", "ActojiDial4", "AVRDal5", "AVRDal6", "AVRDal7", "AVRDal8"}) do
+		if istable(data[key]) then dials[key] = table.Copy(data[key]) end
 	end
-	return
+	return dials
 end
 
 function A_AM.ActMod:ActojTyp(aN)
@@ -644,41 +647,20 @@ function A_AM.ActMod:ActojTyp(aN)
 	return "ActojiDial"
 end
 function A_AM.ActMod:LoadEmts(NFile,TData,callback)
-	if isstring(NFile) then
-		NFile = A_AM.ActMod.TNSav[NFile]
-		if file.Exists("actmod/".. NFile ..".json", "DATA") then
-			local aFile
-			local ATData = {}
-			pcall(function() aFile = file.Read("actmod/".. NFile ..".json", "DATA") end)
-			if aFile != nil then
-				pcall(function() if istable(util.JSONToTable(aFile)) then ATData = util.JSONToTable(aFile) end end)
-				if istable(TData) and TData[1] then
-					if istable(ATData) and not table.IsEmpty(ATData) then
-						SanitizeIconsAllTable(ATData)
-						if ATData[TData[1]] and ATData[TData[1]][TData[2]] then
-							if callback then callback(NFile,1) end return ATData[TData[1]][TData[2]]
-						elseif ATData[TData[1]] then
-							if callback then callback(NFile,1) end return ATData[TData[1]]
-						else
-							if callback then callback(NFile,0) end return "n_"
-						end
-					else
-						if callback then callback(NFile,false) end
-						return "n_"
-					end
-				else
-					if callback then callback(NFile,false) end
-					return "n_"
-				end
-			else
-				if callback then callback(NFile,false) end
-				return "n_"
-			end
-		else
-			if callback then callback(NFile,false) end
-			return "n_"
-		end
+	if not isstring(NFile) then return end
+	local name = self.TNSav[NFile]
+	local data = ReadMenuData(name)
+	if not data or not istable(TData) or not TData[1] then
+		if callback then callback(name, false) end
+		return "n_"
 	end
+	local group = data[TData[1]]
+	if callback then callback(name, group and 1 or 0) end
+	if not group then return "n_" end
+	local result = istable(group) and group[TData[2]] or group
+	-- Callers edit favorites and slot lists before saving.
+	if istable(result) and NFile == "savemots" then return table.Copy(result) end
+	return result
 end
 
 function A_AM.ActMod:AddToFvite(AName)
@@ -1306,48 +1288,23 @@ local function ActojiDefault()
 end
 ActojiDefault()
 
-local function ActaChick()
-	if file.Exists("actmod/".. A_AM.ActMod.TNSav["savemots"] ..".json", "DATA") then
-		local aFile
-		local ATData = {}
-		pcall(function() aFile = file.Read("actmod/".. A_AM.ActMod.TNSav["savemots"] ..".json", "DATA") end)
-		if (aFile != nil) then
-			if istable(util.JSONToTable(aFile)) then ATData = util.JSONToTable(aFile) end
-			if ATData and ATData["ActojiDial"] and ATData["ActojiDial2"] and ATData["ActojiDial3"] and ATData["ActojiDial4"] and ATData["AVRDal5"] and ATData["AVRDal6"] and ATData["AVRDal7"] and ATData["AVRDal8"] and ATData["ActojiDialh"] and ATData["ActModBy"] then return true end
-		end
-	end
-	return false
-end
 function A_AM.ActMod:ActaLoed(a1,a2)
 	local aaa = A_AM.ActMod:LoadEmts("savemots",{a1,a2},function(t,g) A_AM.ActMod:RCFi(t,g) end)
-	if aaa ~= "n_" then return aaa end
+	if isstring(aaa) and aaa ~= "n_" then return aaa end
 	return A_AM.ActMod.AGetDitN[a2]
 end
 
-local function ActojiLoed(rrr)
-	if not rrr and file.Exists("actmod/".. A_AM.ActMod.TNSav["savemots"] ..".json", "DATA") and ActaChick() then
-		local addn = 0
-		for i = 1 , 8 do addn = addn + 1 Actoji.table[i] = A_AM.ActMod:ActaLoed("ActojiDial",addn) end
-		addn = 0
-		for i = 9 , 16 do addn = addn + 1 Actoji.table[i] = A_AM.ActMod:ActaLoed("ActojiDial2",addn) end
-		addn = 0
-		for i = 17 , 21 do addn = addn + 1 Actoji.table[i] = A_AM.ActMod:ActaLoed("ActojiDialh",addn) end
-		addn = 0
-		for i = 22 , 29 do addn = addn + 1 Actoji.table[i] = A_AM.ActMod:ActaLoed("ActojiDial3",addn) end
-		addn = 0
-		for i = 30 , 38 do addn = addn + 1 Actoji.table[i] = A_AM.ActMod:ActaLoed("ActojiDial4",addn) end
-		addn = 0
-		for i = 39 , 47 do addn = addn + 1 Actoji.table[i] = A_AM.ActMod:ActaLoed("AVRDal5",addn) end
-		addn = 0
-		for i = 48 , 56 do addn = addn + 1 Actoji.table[i] = A_AM.ActMod:ActaLoed("AVRDal6",addn) end
-		addn = 0
-		for i = 57 , 65 do addn = addn + 1 Actoji.table[i] = A_AM.ActMod:ActaLoed("AVRDal7",addn) end
-		addn = 0
-		for i = 66 , 74 do addn = addn + 1 Actoji.table[i] = A_AM.ActMod:ActaLoed("AVRDal8",addn) end
-		addn = 5
-		for i = 70 , 74 do addn = addn + 1 Actoji.table[i] = A_AM.ActMod:ActaLoed("ActojiDialh",addn) end
-	else
-		A_AM.ActMod:ReAddEmts("savemots",true,nil,function(t,g) A_AM.ActMod:RCFi(t,g) end)
+local function ActojiLoed(reset)
+	local mod = A_AM.ActMod
+	local data = not reset and ReadMenuData(mod.TNSav.savemots)
+	if not data or not data.ActModBy then
+		mod:ReAddEmts("savemots",true,nil,function(t,g) mod:RCFi(t,g) end)
+		return
+	end
+	for slot = 1, 74 do
+		local dial = data[mod:ActojTyp(slot)]
+		local icon = istable(dial) and dial[mod.aNTyp[slot]]
+		Actoji.table[slot] = isstring(icon) and icon or mod.AGetDitN[slot]
 	end
 end
 ActojiLoed()
@@ -1455,11 +1412,11 @@ hook.Add("HUDPaint", "ActMod_Hud", function()
 
 	else
 		if GetConVarNumber("actmod_sv_alowdsyn") <= 0 or GetConVarNumber("actmod_sv_showhisyn") <= 0 or GetConVarNumber("actmod_cl_showhisyn") <= 0 or not ply:Alive() or ply:GetObserverMode() ~= 0 then return end
-		local TolPl2,TolPl2OK = false,false
+		-- Think already tracks the aim target. The input handler rechecks it on use.
 		local Pl2 = ply.ActMod_TSndJ_LookTPly
-		if (ply.ActMod_tLtok or 0) < CurTime() then ply.ActMod_tLtok = CurTime() + 0.2 ply.ActMod_TSndJ_LookTPly_tok = A_AM.ActMod:aGetLookTPly( ply ) end
-		local Pl2_ok = ply.ActMod_TSndJ_LookTPly_tok
-		
+		local TolPl2 = IsValid(Pl2) and ply.ActMod_GkTPlyTJn == Pl2
+		local TolPl2OK = TolPl2 and ply.ActMod_GPl2TSndJ == Pl2
+
 		if ply.ActMod_TRStopAct and ply.ActMod_TRStopAct > CurTime()+0.5 and ply.ActMod_TRStopAct-CurTime() < 1.8 and ply:A_ActMod_GetIsAct() then
 			if ttHuDAnbb == 1 then ttHuDASt = SysTime() ttHuDAnbb = 2 end
 			ttHuDA = math.Round( Lerp( (SysTime() - ttHuDASt )/0.3, ttHuDA, 255) )
@@ -1471,10 +1428,7 @@ hook.Add("HUDPaint", "ActMod_Hud", function()
 			if ttHuDAnbb == 2 then ttHuDASt = SysTime() ttHuDAnbb = 1 end
 			if ttHuDA > 0 then ttHuDA = math.Round( Lerp( (SysTime() - ttHuDASt )/0.1, ttHuDA, 0) ) end
 		end
-		TolPl2 = IsValid(Pl2_ok) and (IsValid(Pl2) and Pl2 == Pl2_ok and IsValid(ply.ActMod_GkTPlyTJn) and ply.ActMod_GkTPlyTJn == Pl2_ok)
-		TolPl2OK = IsValid(Pl2_ok) and (IsValid(Pl2) and Pl2 == Pl2_ok and IsValid(ply.ActMod_GkTPlyTJn) and ply.ActMod_GkTPlyTJn == Pl2_ok and IsValid(ply.ActMod_GPl2TSndJ) and ply.ActMod_GPl2TSndJ == ply.ActMod_GkTPlyTJn)
-		
-		
+
 		if ply:Alive() and ply:GetObserverMode() == 0 and ttHuDA > 0 then
 			local WiDl
 			local aiSVR = A_AM.ActMod:IsVR(ply)
@@ -1629,8 +1583,34 @@ local function GetReadyFUse(ply)
 end
 
 
+-- Index the static reward names only. Progress can change while the menu is open.
+local indexedRewards, rewardKeys
+local function IndexRewards(rewards)
+    indexedRewards, rewardKeys = rewards, {}
+    local function add(name, key)
+        local id = ReString(name)
+        local keys = rewardKeys[id] or {}
+        keys[#keys + 1] = key
+        rewardKeys[id] = keys
+    end
+    for key, reward in pairs(rewards) do
+        add(reward.T1, key)
+        if reward.C1 then add(reward.C1, key) end
+    end
+end
+
 function A_AM.ActMod:LokTabData(pl, tbl, str, hlp)
     if pl.GetTable_Avs and tbl then
+        if tbl == self.ActLck and not hlp then
+            if indexedRewards ~= tbl then IndexRewards(tbl) end
+            local keys = rewardKeys[str]
+            if not keys then return false end
+            for _, key in ipairs(keys) do
+                local achievement = pl.GetTable_Avs[key]
+                if achievement and achievement.ok ~= "Done" then return true end
+            end
+            return false
+        end
         for k, v in pairs(tbl) do
             if (ReString(v["T1"]) == str or v["C1"] and ReString(v["C1"]) == str ) and pl.GetTable_Avs[k] and pl.GetTable_Avs[k]["ok"] ~= "Done" then
                 if hlp then print("Search_" .. k .. "->", v, pl.GetTable_Avs[k]["ok"]) end

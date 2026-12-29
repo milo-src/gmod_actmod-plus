@@ -696,47 +696,42 @@ vgui.Register('AM4_DModelPreview', PANEL, 'DModelPanel')
 
 
 
-local a = 0
-local last = nil
-local isSafe = true
-local function CalculateSmartTextPosition(target, viewerPos)
-	local basePos = target:GetPos()
-	local rootBone = target:GetBonePosition(0)
-	local displacement = basePos:Distance(rootBone)
-	local toViewer = (viewerPos - basePos):Angle()
-	local pullStrength = math.Clamp((50-displacement)/8,0,1)
-	return basePos + Vector(0, 0, 10) + toViewer:Forward() * (30*pullStrength)
-end
-function A_AM.ActMod:HUD_3D_TaSynPly()
-	local p = LocalPlayer()
-	if GetConVarNumber("actmod_sv_alowdsyn") <= 0 or GetConVarNumber("actmod_sv_showhisyn") <= 0 or GetConVarNumber("actmod_cl_showhisyn") <= 0 or not p:Alive() or p:GetObserverMode() ~= 0 then return end
-	if !IsValid(p) then return end
-	local t = p.ActMod_TSndJ_LookTPly
-	local dt = FrameTime()
-	if IsValid(t) then a = Lerp(dt * 8, a, 1) last = t else a = Lerp(dt * 12, a, 0) end
-	if a < 0.01 or !IsValid(last) then return end
-	local Amins,Amaxs = Vector(-10,-10,0),Vector(10,10,15)
-	if last:IsPlayer() then
-		local AGHN,AGHM = last:GetHull()
-		if isvector(AGHN) then Amins = AGHN end
-		if isvector(AGHM) then Amaxs = AGHM end
-	end
-	local pos = last:GetPos()
-	local ang = last:GetAngles()
-	local tc = Color(80,200,225)
-	local col = isSafe and Color(tc.r, tc.g, tc.b, 255 * a) or Color(255, 80, 80, 255 * a)
-	local ePos,na,groundPos = EyePos(),6,pos + Vector(0, 0, 2)
-	local radius = Amaxs.y + math.sin(CurTime() * 2) * 3
-	local pulse = (1 + math.sin(CurTime() * 8))*0.5
-	render.SetColorMaterial()
-	cam.Start3D(ePos,EyeAngles())
-		for i = 0, na do
-			local angle1,angle2 = math.rad((i / na) * 360),math.rad(((i + 1) / na) * 360)
-			render.DrawBeam(groundPos + Vector(math.cos(angle1) * radius, math.sin(angle1) * radius, 0),groundPos + Vector(math.cos(angle2) * radius, math.sin(angle2) * radius, 0),1,0,1,Color(col.r, col.g, col.b, 100*pulse*a))
-		end
-	cam.End3D()
+-- Draw one indicator per view, independent of how many players are visible.
+local alpha, lastTarget = 0, nil
+local ring = {}
+for i = 1, 6 do
+	local angle = math.rad(i * 60)
+	ring[i] = Vector(math.cos(angle), math.sin(angle), 0)
 end
 
+function A_AM.ActMod:HUD_3D_TaSynPly()
+	local ply = LocalPlayer()
+	if not IsValid(ply) or not ply:Alive() or ply:GetObserverMode() ~= 0 then return end
+	local target = ply.ActMod_TSndJ_LookTPly
+	if not IsValid(target) and alpha < 0.01 then return end
+	if GetConVarNumber("actmod_sv_alowdsyn") <= 0 or GetConVarNumber("actmod_sv_showhisyn") <= 0 or GetConVarNumber("actmod_cl_showhisyn") <= 0 then return end
+	if IsValid(target) then
+		alpha = Lerp(FrameTime() * 8, alpha, 1)
+		lastTarget = target
+	else
+		alpha = Lerp(FrameTime() * 12, alpha, 0)
+	end
+	if alpha < 0.01 or not IsValid(lastTarget) then return end
+
+	local _, maxs = lastTarget:GetHull()
+	local now = CurTime()
+	local center = lastTarget:GetPos() + Vector(0, 0, 2)
+	local radius = (isvector(maxs) and maxs.y or 10) + math.sin(now * 2) * 3
+	local color = Color(80, 200, 225, 50 * (1 + math.sin(now * 8)) * alpha)
+	render.SetColorMaterial()
+	local first = center + ring[6] * radius
+	local previous = first
+	for i = 1, 6 do
+		local point = i == 6 and first or center + ring[i] * radius
+		render.DrawBeam(previous, point, 1, 0, 1, color)
+		previous = point
+	end
+end
 
 A_AM.ActMod.WM3D = WM3D or {}
 local _=Mesh local __=Matrix local ___=Vector local ____=Angle

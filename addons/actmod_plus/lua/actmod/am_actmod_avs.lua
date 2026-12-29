@@ -148,7 +148,7 @@ if SERVER then
 
 	function A_AM.ActMod.ActMod_Sv_Avs()
 		if AGetMapNow == "am4-game_lv1" or AGetMapNow == "gm_construct" or AGetMapNow == "gm_flatgrass" then
-			for _, ply in pairs(player.GetAll()) do
+			for _, ply in player.Iterator() do
 				if not ply:IsBot() and ply:Alive() and ply.GetTable_Avs then
 					if AGetMapNow == "am4-game_lv1" then
 						if ply.GetTable_Avs["Avs_a3_1"] and ply.GetTable_Avs["Avs_a3_1"]["ok"] == "no" then
@@ -314,14 +314,11 @@ if CLIENT then
 			end)
 		end)
 	end
-	function A_AM.ActMod:AZtxt(zZ,tt)
-		local Tmz = 0
-		if zZ then
-        local Tal = vgui.Create('DLabel') Tal:SetAlpha(0)
-        Tal:SetText(zZ) Tal:SetFont(tt) Tal:SizeToContents()
-		Tmz = Tal:GetWide()  Tal:Remove()  Tal = nil
-		end
-	return Tmz
+	function A_AM.ActMod:AZtxt(text, font)
+		if not text then return 0 end
+		surface.SetFont(font)
+		local width = surface.GetTextSize(text)
+		return width
 	end
 	local function AG_Anyl(ply,txt)
 		ply.GetTable_Avs = ply.GetTable_Avs or A_AM.ActMod.Aptmp
@@ -343,9 +340,7 @@ if CLIENT then
 		ply.ErorrTable_Avs = 0
 	end
 	local function AG_BED(AY,txt) return A_AM.ActMod:A_BED(AY,txt) end
-	local function AS_DatA(ty,txt,Aing)
-		local A1txt = file.Read(A_AM.ActMod:GUniqueFiName(LocalPlayer()), "DATA")
-		local commit = util.JSONToTable(AG_BED(2,A1txt))
+	local function AS_DatA(commit,ty,txt,Aing)
 		local aok = true
 		if ty == "ALL_Avs_a" then
 			for k, v in pairs(commit) do if string.sub(k,1 ,5) == "Avs_a" then
@@ -366,7 +361,7 @@ if CLIENT then
 			end
 		end
 		if aok == true then
-			file.Write(A_AM.ActMod:GUniqueFiName(LocalPlayer()),AG_BED(1,util.TableToJSON(commit))) A1txt = nil commit = nil
+			file.Write(A_AM.ActMod:GUniqueFiName(LocalPlayer()),AG_BED(1,util.TableToJSON(commit)))
 			timer.Simple(0.2,function() if IsValid(LocalPlayer()) then
 				AG_Anyl(LocalPlayer(),util.JSONToTable(AG_BED(2,file.Read(A_AM.ActMod:GUniqueFiName(LocalPlayer()), "DATA"))))
 			end end)
@@ -377,22 +372,23 @@ if CLIENT then
 	timer.Create("Acl_t1",0.2,1,function() if IsValid(LocalPlayer()) then A_AM.ActMod:A_ReGD() end end) end
 	local function AG_Delt(Re) file.Delete(A_AM.ActMod:GUniqueFiName(LocalPlayer()), "DATA") if Re then AG_CDet() end end
 	local function AG_DatA(ty,txt,stxt,aing)
-		if file.Exists(A_AM.ActMod:GUniqueFiName(LocalPlayer()), "DATA") then
-			local tmp = file.Read(A_AM.ActMod:GUniqueFiName(LocalPlayer()), "DATA")
+		local path = A_AM.ActMod:GUniqueFiName(LocalPlayer())
+		if file.Exists(path, "DATA") then
+			local tmp = file.Read(path, "DATA")
 			local commit = util.JSONToTable(AG_BED(2,tmp))
 			if !commit then AG_Delt(true) return 0 end
 			if AG_BED(1,commit.inopn) ~= "QWN0TW9kIFtBTTRd" then AG_Delt(true) return 0 end
 			if !commit.IDPly then AG_Delt(true) return 0 end
 			if commit.IDPly ~= LocalPlayer():SteamID64() then AG_Delt(true) return 0 end
-			if ty == 6 then return AG_Anyl(LocalPlayer(),commit)
+			if ty == 6 then AG_Anyl(LocalPlayer(),commit) return 1
 			elseif ty == 5 then
 				if commit then
 					local ao = 0
 					for k, v in pairs(commit) do if v["ok"] == "Done" then ao = ao+1 end end
 					return ao
 				end
-			elseif ty == 1 then AS_DatA(txt,stxt,aing)
-			elseif ty == 2 then if commit[txt] then return commit[txt]["ok"] else AS_DatA(txt) end
+			elseif ty == 1 then AS_DatA(commit,txt,stxt,aing)
+			elseif ty == 2 then if commit[txt] then return commit[txt]["ok"] else AS_DatA(commit,txt) end
 			elseif ty == 7 then if commit[txt] then if a_IsNumber(commit[txt]["ing"]) == true then return commit[txt]["ing"] else AG_Delt(true) return 0 end end
 			elseif ty == 0 then if commit then return commit end
 			elseif ty == 20 then
@@ -439,9 +435,15 @@ if CLIENT then
 
 	function A_AM.ActMod.ActMod_Cl_Avs()
 		local ply = LocalPlayer()
-		if IsValid( ply ) and A_AM.ActMod.svOn == true and (ply.ActMod_Avs_rEtime or 0) < CurTime() and A_AM.ActMod:A_GCkFile() then
+		if IsValid(ply) and A_AM.ActMod.svOn and (ply.ActMod_Avs_rEtime or 0) < CurTime() then
 			ply.ActMod_Avs_rEtime = CurTime() + 0.4
-			if (ply.ActMod_Avs_re_time or 0) < CurTime() then ply.ActMod_Avs_re_time = CurTime() + 7 AG_DatA(6) end
+			-- AG_DatA validates the save as part of the existing periodic refresh.
+			-- Retry a missing save at the normal check interval, never every frame.
+			if not A_AM.ActMod.Aatmp then return end
+			if (ply.ActMod_Avs_re_time or 0) < CurTime() then
+				if AG_DatA(6) == 0 then return end
+				ply.ActMod_Avs_re_time = CurTime() + 7
+			end
 			if ply.GetTable_Avs then
 				if ANo_Avs_ok(ply,"a2_1") == true then
 					if ply:A_ActMod_IsActing() and AG_BED(1,ply:A_ActModString()) == "YW1vZF9tbWRfZGFuY2Vfc3BlY2lhbGlzdC5wbmc=" then
@@ -480,14 +482,11 @@ if CLIENT then
 								ply.ActMod_Avs__a1_2_time = nil
 							else
 								ply.ActMod_Avs__a1_2_time = CurTime() + 60
-								if AG_DatA(7,"Avs_a1_2") >= 35 then
+								local progress = AG_DatA(7,"Avs_a1_2")
+								if progress >= 34 then
 									AG_DatA(1,AG_BED(2,"QXZzX2ExXzI="),"yes") AShowB(ply,"Avs_a1_2")
-								elseif AG_DatA(7,"Avs_a1_2") < 35 then
-									if AG_DatA(7,"Avs_a1_2") >= 34 then
-										AG_DatA(1,AG_BED(2,"QXZzX2ExXzI="),"yes") AShowB(ply,"Avs_a1_2")
-									else
-										AG_DatA(1,AG_BED(2,"QXZzX2ExXzI="),nil,AG_DatA(7,"Avs_a1_2")+1)
-									end
+								else
+									AG_DatA(1,AG_BED(2,"QXZzX2ExXzI="),nil,progress+1)
 								end
 							end
 						end

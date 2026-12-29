@@ -53,40 +53,22 @@ function A_AM.ActMod:GetWMaterial(matPath, width, height)
     height = height or 64
     local cacheKey = matPath .. "_|_" .. width .. "x" .. height
     if A_AM.ActMod.wMatCache[cacheKey] then return A_AM.ActMod.wMatCache[cacheKey] end
-    local rtName = "am4_w_rt_" .. string.gsub(matPath, "[^%w]", "_") .. "_" .. string.Replace(tostring(CurTime()), ".", "_")
+    -- Keep white RGB and copy the source alpha in one GPU pass. Reuse
+    -- the same target after an animation reload instead of allocating by time.
+    local rtName = "am4_w_rt_" .. util.CRC(cacheKey)
     local rt = GetRenderTarget(rtName, width, height, false)
-    local originalMat = Material(matPath)
-    local tempRT = GetRenderTarget(rtName .. "_temp", width, height, false)
-    render.PushRenderTarget(tempRT)
-        render.Clear(0, 0, 0, 0, true, true)
+    local originalMat = Material(matPath, "noclamp smooth")
+    render.PushRenderTarget(rt)
+        render.OverrideAlphaWriteEnable(true, true)
+        render.Clear(255, 255, 255, 0, false, false)
         cam.Start2D()
             surface.SetDrawColor(255, 255, 255, 255)
             surface.SetMaterial(originalMat)
+            render.OverrideBlend(true, BLEND_ZERO, BLEND_ONE, BLENDFUNC_ADD, BLEND_ONE, BLEND_ZERO, BLENDFUNC_ADD)
             surface.DrawTexturedRect(0, 0, width, height)
+            render.OverrideBlend(false)
         cam.End2D()
-    render.PopRenderTarget()
-    render.PushRenderTarget(tempRT)
-        render.CapturePixels()
-        local pixels = {}
-        for y = 0, height - 1 do
-            for x = 0, width - 1 do
-                local r, g, b, a = render.ReadPixel(x, y)
-                if a > 0 then
-                    pixels[#pixels + 1] = {x, y, 255, 255, 255, a}
-                end
-            end
-        end
-    render.PopRenderTarget()
-    render.PushRenderTarget(rt)
-        render.Clear(0, 0, 0, 0, true, true)
-        cam.Start2D()
-            surface.SetDrawColor(255, 255, 255, 255)
-            for i = 1, #pixels do
-                local p = pixels[i]
-                surface.SetDrawColor(p[3], p[4], p[5], p[6])
-                surface.DrawRect(p[1], p[2], 1, 1)
-            end
-        cam.End2D()
+        render.OverrideAlphaWriteEnable(false)
     render.PopRenderTarget()
     local whiteMat = CreateMaterial(
         "am4_w_mat_" .. rtName,
@@ -108,7 +90,6 @@ function A_AM.ActMod:ClearWMaterialCache(ata)
 		end
     end
     A_AM.ActMod.wMatCache = {}
-	collectgarbage()
 end
 A_AM.ActMod:ClearWMaterialCache()
 
@@ -610,7 +591,6 @@ Actoji.OpenEmote = function(self,vrShow)
 	local matbckd = Material("materials/actmod/imenu/iblocked_01.png", "noclamp smooth")
 	self.Frame.dragState = { isDragging = false,sourceButton = nil,sourceSlot = nil,ghostPanel = nil,hoveredSlot = nil,originalPositions = {} ,pendingCrossPage = nil }
 	local dragState = self.Frame.dragState
-	local GetSTabEts = A_AM.ActMod:GetSTabEts()
 	
     local function MakeButton(a, aa, aba, az, aN ,ntis)
         local ply = LocalPlayer()
@@ -644,7 +624,7 @@ Actoji.OpenEmote = function(self,vrShow)
         e:SetPos(tx , ty)
 		if not vrShow then e:SetAlpha(0) e:AlphaTo(255, aO) end
         e.Slot = aN
-		local TActData = A_AM.ActMod:GetEmoIcn( GetSTabEts and GetSTabEts[A_AM.ActMod:ActojTyp(aN)] and GetSTabEts[A_AM.ActMod.aNTyp[aN]] or aN,A_AM.ActMod:ActaLoed(A_AM.ActMod:ActojTyp(aN),A_AM.ActMod.aNTyp[aN]) )
+		local TActData = A_AM.ActMod:GetEmoIcn( aN,A_AM.ActMod:ActaLoed(A_AM.ActMod:ActojTyp(aN),A_AM.ActMod.aNTyp[aN]) )
 		if TActData and istable(TActData) and TActData[1] and TActData[2] then
 			self.table[aN] = TActData[2]
 			e.Material = TActData[1]
@@ -695,7 +675,6 @@ Actoji.OpenEmote = function(self,vrShow)
             else
                 self:Replace(s.Slot, aba)
                 A_AM.ActMod.ClServro(ply)
-				GetSTabEts = nil
             end
         end
 
@@ -782,7 +761,7 @@ Actoji.OpenEmote = function(self,vrShow)
 			if (s.tti or 0) < CurTime() then
 				s.tti = CurTime() + 0.5
 				if aN then
-					local TActData = A_AM.ActMod:GetEmoIcn( GetSTabEts and GetSTabEts[A_AM.ActMod:ActojTyp(aN)] and GetSTabEts[A_AM.ActMod.aNTyp[aN]] or aN,A_AM.ActMod:ActaLoed(A_AM.ActMod:ActojTyp(aN),A_AM.ActMod.aNTyp[aN]) )
+					local TActData = A_AM.ActMod:GetEmoIcn( aN,A_AM.ActMod:ActaLoed(A_AM.ActMod:ActojTyp(aN),A_AM.ActMod.aNTyp[aN]) )
 					if TActData and istable(TActData) and TActData[1] and TActData[2] then
 						self.table[aN] = TActData[2]
 						e.Material = TActData[1]
@@ -803,7 +782,7 @@ Actoji.OpenEmote = function(self,vrShow)
 					local mx, my = gui.MousePos()
 					local dx = mx - (s._dragStartX or mx)
 					local dy = my - (s._dragStartY or my)
-					GetSTabEts = nil
+
 					if not dragState.isDragging and (math.abs(dx) > 8 or math.abs(dy) > 8) then
 						dragState.isDragging = true
 						dragState.sourceButton = s

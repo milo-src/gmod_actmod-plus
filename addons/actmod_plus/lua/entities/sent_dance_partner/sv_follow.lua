@@ -4,6 +4,8 @@ local GAP, SAMPLE = 52, 8
 local MAX_TURN_RATE = 135 -- degrees per second
 local followers, groups, parties = {}, {}, {}
 local step = Vector(0, 0, 18)
+local drop = Vector(0, 0, 48)
+local sides = {1, -1}
 local mins, maxs = Vector(-13, -13, 0), Vector(13, 13, 52)
 local pathBudget
 
@@ -57,6 +59,7 @@ local function route(start, goal, maxDrop)
     if not IsValid(first) or not IsValid(last) or first:GetID() == last:GetID() then return end
 
     local firstID, lastID = first:GetID(), last:GetID()
+    local lastCenter = last:GetCenter()
     local areas, open, costs = {[firstID] = first}, {[firstID] = 0}, {[firstID] = 0}
     local parents, closed = {}, {}
     for _ = 1, 180 do
@@ -79,16 +82,17 @@ local function route(start, goal, maxDrop)
             return points
         end
         open[id], closed[id] = nil, true
+        local currentCenter = current:GetCenter()
         for _, area in ipairs(current:GetAdjacentAreas()) do
             local nextID = area:GetID()
             if not closed[nextID] and not area:IsBlocked() then
                 local height = current:ComputeAdjacentConnectionHeightChange(area)
                 if height <= 18 and height >= -maxDrop then
                     local center = area:GetCenter()
-                    local cost = costs[id] + current:GetCenter():Distance(center)
+                    local cost = costs[id] + currentCenter:Distance(center)
                     if not costs[nextID] or cost < costs[nextID] then
                         areas[nextID], parents[nextID], costs[nextID] = area, id, cost
-                        open[nextID] = cost + center:Distance(last:GetCenter())
+                        open[nextID] = cost + center:Distance(lastCenter)
                     end
                 end
             end
@@ -96,11 +100,12 @@ local function route(start, goal, maxDrop)
     end
 end
 
+-- Traces run sequentially. Consume each result before the next query of
+-- the same type, so the whole group can reuse its input and output tables.
 local function trace(group, start, finish)
-    return util.TraceHull({
-        start = start, endpos = finish, mins = mins, maxs = maxs,
-        mask = MASK_PLAYERSOLID, filter = group.ignore
-    })
+    local query = group.hullTrace
+    query.start, query.endpos = start, finish
+    return util.TraceHull(query) or query.output
 end
 
 local function clear(group, start, finish)
@@ -137,7 +142,7 @@ local function waypoint(group, bot, pos, goal, cursor, now)
 end
 
 local function floorAt(group, dest)
-    local floor = trace(group, dest + step, dest - Vector(0, 0, 48))
+    local floor = trace(group, dest + step, dest - drop)
     if floor.Hit and not floor.StartSolid and floor.HitNormal.z >= 0.7 then
         return floor.HitPos
     end
@@ -163,7 +168,7 @@ local function advance(group, bot, goal, cursor, now)
     if not dest then
         -- Also works on maps with no .nav file and around temporary props.
         local side = Vector(-direction.y, direction.x, 0)
-        for _, sign in ipairs({1, -1}) do
+        for _, sign in ipairs(sides) do
             local detour = side * sign
             if clear(group, pos, pos + detour * 22) then
                 dest = walk(group, pos, detour * stride)
@@ -194,6 +199,10 @@ local function updateGroup(group, now, dt)
     end
     group.stride = movementStride(group, pos, dt)
     if pos:DistToSqr(trail[#trail]) >= SAMPLE * SAMPLE then trail[#trail + 1] = pos end
+    if group.stride <= 0 then
+        for _, bot in ipairs(bots) do turn(bot, nil, dt) end
+        return
+    end
     local cursor, head, remaining = #trail, pos, 0
     for i, bot in ipairs(bots) do
         remaining = remaining + GAP
@@ -224,10 +233,9 @@ end
 -- A wide hull can still touch an edge when its centre is already over air.
 -- Probe the floor independently at the next footfall and one body radius ahead.
 local function supported(group, pos)
-    local floor = util.TraceLine({
-        start = pos + step, endpos = pos - step,
-        mask = MASK_PLAYERSOLID, filter = group.ignore
-    })
+    local query = group.lineTrace
+    query.start, query.endpos = pos + step, pos - step
+    local floor = util.TraceLine(query) or query.output
     if floor.Hit and not floor.StartSolid and floor.HitNormal.z >= 0.7 then
         return floor.HitPos
     end
@@ -381,8 +389,10 @@ local function updateGroups(list, now, dt)
                 group.changed = false
             end
             if group.revision ~= dancerRevision then
-                group.ignore = ents.FindByClass(DancePartner.EntityClass)
-                group.ignore[#group.ignore + 1] = leader
+                local ignore = ents.FindByClass(DancePartner.EntityClass)
+                ignore[#ignore + 1] = leader
+                group.hullTrace = {mins = mins, maxs = maxs, mask = MASK_PLAYERSOLID, filter = ignore, output = {}}
+                group.lineTrace = {mask = MASK_PLAYERSOLID, filter = ignore, output = {}}
                 group.revision = dancerRevision
             end
             if group.party then updateParty(group, now, dt) else updateGroup(group, now, dt) end
