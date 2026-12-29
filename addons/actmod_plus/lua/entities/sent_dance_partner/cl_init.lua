@@ -59,8 +59,15 @@ local function removeProp(partner, slot)
 end
 
 function ENT:ClearActModProps()
-    for slot = 1, 4 do removeProp(self, slot) end
+    for slot = 1, 4 do
+        if self.FallbackProps then timer.Remove("A_AM.Mdl_" .. slot .. self:EntIndex()) end
+        removeProp(self, slot)
+    end
+    self.FallbackProps = nil
+    self.SeenLeaderProps = nil
+    self.actmodstr = nil
     self.LastPropDance = nil
+    self.LastPropStart = nil
     self.FailedDrawScript = nil
     self.actmod_cl_TmpDtEf = nil
 end
@@ -71,14 +78,15 @@ local function syncProp(partner, leader, slot)
     local key = "AAct_mdl" .. slot
     local source, copy = leader[key], partner[key]
     local params = leader["AAct_Tmdl" .. slot]
-    if not IsValid(source) or not istable(params) then
+    local path = IsValid(source) and source:GetModel() or (istable(params) and params.mdl)
+    if not path then
         if copy then removeProp(partner, slot) end
         return
     end
 
-    if not IsValid(copy) or copy.SourceProp ~= source or copy:GetModel() ~= source:GetModel() then
+    if not IsValid(copy) or copy.SourceProp ~= source or copy:GetModel() ~= path then
         removeProp(partner, slot)
-        copy = ClientsideModel(source:GetModel(), RENDERGROUP_BOTH)
+        copy = ClientsideModel(path, RENDERGROUP_BOTH)
         if not IsValid(copy) then return end
         copy:SetNoDraw(true)
         copy.SourceProp = source
@@ -86,14 +94,18 @@ local function syncProp(partner, leader, slot)
     end
 
     -- Keep mutable script state separate from the leader's tables.
-    if copy.SourceParams ~= params then
+    if not istable(params) then
+        copy.SourceParams = nil
+        partner["AAct_Tmdl" .. slot] = {TypAtta = -2}
+    elseif copy.SourceParams ~= params then
         copy.SourceParams = params
         partner["AAct_Tmdl" .. slot] = table.Copy(params)
     end
     local offsets = partner["AAct_Tmdl" .. slot]
-    offsets.size, offsets.Blend = params.size, params.Blend
+    if istable(params) then offsets.size, offsets.Blend = params.size, params.Blend end
+    if not IsValid(source) then return end
     copy.tHide = source.tHide
-    if copy.tHide then return end
+    -- Even an invisible prop can be the animated skeleton for another prop.
     if copy:GetMaterial() ~= source:GetMaterial() then copy:SetMaterial(source:GetMaterial()) end
     if copy:GetSkin() ~= source:GetSkin() then copy:SetSkin(source:GetSkin()) end
     for group = 0, source:GetNumBodyGroups() - 1 do
@@ -108,11 +120,40 @@ end
 function ENT:SyncActModProps(leader)
     local dance = leader:GetNWString("A_ActMod.TmpDir", "")
     if dance == "" then dance = leader:GetNWString("A_ActMod.Dir", "") end
-    if self.LastPropDance ~= dance then
+    local start = leader:GetNWString("A_ActMod.OneStart1", "")
+    local hasProps = false
+    for slot = 1, 4 do
+        if IsValid(leader["AAct_mdl" .. slot]) or istable(leader["AAct_Tmdl" .. slot]) then
+            hasProps = true
+            break
+        end
+    end
+    if self.LastPropDance ~= dance or self.LastPropStart ~= start or (hasProps and self.FallbackProps) then
         self:ClearActModProps()
         self.LastPropDance = dance
+        self.LastPropStart = start
+        self.FallbackAt = CurTime() + 0.3
     end
-    for slot = 1, 4 do syncProp(self, leader, slot) end
+    if hasProps then self.SeenLeaderProps = true end
+    if self.SeenLeaderProps then
+        for slot = 1, 4 do syncProp(self, leader, slot) end
+        return
+    end
+
+    -- Some leaders never create a local model. Ask ActMod for its model
+    -- definitions once, without replaying the player's sound/effect scripts.
+    -- Never bring back a prop after the player deliberately removed it.
+    local act = A_AM and A_AM.ActMod
+    if dance == "" or self.FallbackProps or CurTime() < self.FallbackAt
+        or not act or not isfunction(act.AA_AddModel) or not isfunction(act.AddCrMdl) then return end
+    for slot = 1, 4 do
+        if timer.Exists("A_AM.Mdl_" .. slot .. leader:EntIndex()) then return end
+    end
+    self.FallbackProps = true
+    local ok, err = pcall(act.AA_AddModel, act, self, dance, true)
+    if not ok then
+        ErrorNoHalt("[ActMod+] " .. dance .. " props: " .. tostring(err) .. "\n")
+    end
 end
 
 local function propNumber(params, key, fallback)
@@ -121,8 +162,18 @@ local function propNumber(params, key, fallback)
     return fallback
 end
 
+-- For non-ValveBiped rigs or script-positioned props, transfer the final
+-- transform relative to the dancer instead of dropping the prop.
+function ENT:RelativePropPose(model)
+    local source, leader = model.SourceProp, self.MirrorLeader
+    if not IsValid(source) or not IsValid(leader) then return end
+    local pos, ang = WorldToLocal(source:GetPos(), source:GetAngles(),
+        leader:GetPos(), Angle(0, leader:EyeAngles().y, 0))
+    return LocalToWorld(pos, ang, self.DanceRenderPos or self:GetPos(), self:GetRenderAngles() or self:GetAngles())
+end
+
 function ENT:DrawActModProp(model, params)
-    if not IsValid(model) or model.tHide or not istable(params) then return end
+    if not IsValid(model) or not istable(params) then return end
 
     local attachmentType = propNumber(params, "TypAtta", -1)
     local pos = params["pos"] or Vector()
@@ -135,19 +186,31 @@ function ENT:DrawActModProp(model, params)
     local roll = propNumber(params, "ang_r", 0)
     local renderPos, renderAng
 
-    if attachmentType == 1 then
+    if attachmentType == -2 then
+        -- Chair Time and Indigo Apple drive slot 2 from a hidden prop in slot 1.
+        local rig = self.AAct_mdl1
+        if IsValid(rig) and rig ~= model then
+            local bone = rig:LookupBone("attack")
+            local matrix = bone and rig:GetBoneMatrix(bone)
+            if matrix then renderPos, renderAng = matrix:GetTranslation(), matrix:GetAngles() end
+        end
+    elseif attachmentType == 1 then
         local attachmentID = self:LookupAttachment(params["attm"])
         local attachment = attachmentID and attachmentID > 0 and self:GetAttachment(attachmentID)
-        if not attachment then return end
-        renderPos, renderAng = attachment.Pos, attachment.Ang
-        renderPos = renderPos + renderAng:Forward() * forwardOffset + renderAng:Right() * rightOffset + renderAng:Up() * upOffset
-        renderAng = renderAng + ang
+        if attachment then
+            renderPos, renderAng = attachment.Pos, attachment.Ang
+            renderPos = renderPos + renderAng:Forward() * forwardOffset + renderAng:Right() * rightOffset + renderAng:Up() * upOffset
+            renderAng = renderAng + ang
+        end
     elseif attachmentType == 2 then
         local boneID = self:LookupBone(params["attm"])
-        if not boneID then return end
-        local bonePos, boneAng = self:GetBonePosition(boneID)
-        renderPos, renderAng = LocalToWorld(pos, ang, bonePos or self:GetPos(), boneAng or self:GetAngles())
-        renderPos = renderPos + renderAng:Forward() * forwardOffset + renderAng:Right() * rightOffset + renderAng:Up() * upOffset
+        if boneID then
+            local bonePos, boneAng = self:GetBonePosition(boneID)
+            if bonePos and boneAng then
+                renderPos, renderAng = LocalToWorld(pos, ang, bonePos, boneAng)
+                renderPos = renderPos + renderAng:Forward() * forwardOffset + renderAng:Right() * rightOffset + renderAng:Up() * upOffset
+            end
+        end
     elseif attachmentType == 3 or attachmentType == 5 or attachmentType == 0 then
         local boneID
         if attachmentType == 0 then
@@ -155,32 +218,33 @@ function ENT:DrawActModProp(model, params)
         else
             boneID = self:LookupBone(params["attm"])
         end
-        if boneID == nil then return end
-
         local bonePos, boneAng
-        if attachmentType == 5 then
+        if boneID and attachmentType == 5 then
             local matrix = self:GetBoneMatrix(boneID)
             if matrix then
                 bonePos, boneAng = matrix:GetTranslation(), matrix:GetAngles()
             end
         end
-        if not bonePos then bonePos, boneAng = self:GetBonePosition(boneID) end
-        if not bonePos or not boneAng then return end
-
-        renderAng = Angle(boneAng.p, boneAng.y, boneAng.r)
-        renderAng:RotateAroundAxis(renderAng:Forward(), pitch)
-        renderAng:RotateAroundAxis(renderAng:Right(), yaw)
-        renderAng:RotateAroundAxis(renderAng:Up(), roll)
-        local scale = attachmentType == 3 and self:GetModelScale() or 1
-        renderPos = bonePos + renderAng:Forward() * forwardOffset * scale + renderAng:Right() * rightOffset * scale + renderAng:Up() * upOffset * scale
+        if boneID and not bonePos then bonePos, boneAng = self:GetBonePosition(boneID) end
+        if bonePos and boneAng then
+            renderAng = Angle(boneAng.p, boneAng.y, boneAng.r)
+            renderAng:RotateAroundAxis(renderAng:Forward(), pitch)
+            renderAng:RotateAroundAxis(renderAng:Right(), yaw)
+            renderAng:RotateAroundAxis(renderAng:Up(), roll)
+            local scale = attachmentType == 3 and self:GetModelScale() or 1
+            renderPos = bonePos + renderAng:Forward() * forwardOffset * scale + renderAng:Right() * rightOffset * scale + renderAng:Up() * upOffset * scale
+        end
     else
-        renderAng = (self:GetRenderAngles() or self:GetAngles()) + ang
-        renderAng:RotateAroundAxis(renderAng:Forward(), pitch)
-        renderAng:RotateAroundAxis(renderAng:Right(), yaw)
-        renderAng:RotateAroundAxis(renderAng:Up(), roll)
-        renderPos = self:GetPos() + pos + renderAng:Forward() * forwardOffset + renderAng:Right() * rightOffset + renderAng:Up() * upOffset
+        local base = self:GetRenderAngles() or self:GetAngles()
+        local axes = Angle(base.p, base.y, base.r)
+        axes:RotateAroundAxis(axes:Forward(), pitch)
+        axes:RotateAroundAxis(axes:Right(), yaw)
+        axes:RotateAroundAxis(axes:Up(), roll)
+        renderAng = base + ang
+        renderPos = (self.DanceRenderPos or self:GetPos()) + pos + axes:Forward() * forwardOffset + axes:Right() * rightOffset + axes:Up() * upOffset
     end
 
+    if not renderPos then renderPos, renderAng = self:RelativePropPose(model) end
     if not renderPos or not renderAng then return end
 
     local size = propNumber(params, "size", 1)
@@ -200,7 +264,7 @@ function ENT:DrawActModProp(model, params)
         blend = render.GetBlend()
         render.SetBlend(params.Blend)
     end
-    model:DrawModel()
+    if not model.tHide then model:DrawModel() end
     if r then render.SetColorModulation(r, g, b) end
     if blend then render.SetBlend(blend) end
     model:SetRenderOrigin()
@@ -234,8 +298,8 @@ function ENT:Think()
         self.MirrorLeader = leader
     end
     if leader then
-        local matched = self:MirrorLeaderAnimation(leader)
-        if matched and leader:GetNWBool("A_AM.ActMod.IsAct", false) then
+        self:MirrorLeaderAnimation(leader)
+        if leader:GetNWBool("A_AM.ActMod.IsAct", false) then
             self:SyncActModProps(leader)
         elseif self.LastPropDance then
             self:ClearActModProps()
@@ -247,8 +311,22 @@ function ENT:Think()
 end
 
 function ENT:Draw(flags)
+    -- Eliminate the interpolation delay between the predicted player and a
+    -- server entity in exact mode. The server still owns the collision box.
+    if self:GetExactActive() and IsValid(self.MirrorLeader) then
+        local pos, ang = self:FormationPose(self.MirrorLeader)
+        self.DanceRenderPos = pos
+        self:SetRenderOrigin(pos)
+        self:SetRenderAngles(ang)
+        self:InvalidateBoneCache()
+    end
     self:DrawModel(flags)
     if self.LastPropDance then self:DrawActModProps() end
+    if self.DanceRenderPos then
+        self:SetRenderOrigin()
+        self:SetRenderAngles()
+        self.DanceRenderPos = nil
+    end
 end
 
 function ENT:OnRemove()

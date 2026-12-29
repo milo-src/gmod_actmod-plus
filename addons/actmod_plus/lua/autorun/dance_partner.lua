@@ -1,4 +1,4 @@
--- Dance Partner — a stationary player-model entity that mirrors a linked player.
+-- Dance Partner mirrors a linked player, in place or in motion.
 -- ActMod Plus includes the client animations and ActMod in the same addon.
 
 DancePartner = DancePartner or {}

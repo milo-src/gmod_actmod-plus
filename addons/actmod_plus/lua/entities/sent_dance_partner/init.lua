@@ -1,6 +1,7 @@
 AddCSLuaFile("shared.lua")
 AddCSLuaFile("cl_init.lua")
 include("shared.lua")
+include("sv_follow.lua")
 
 function ENT:Initialize()
     self:SetModel(DancePartner.DefaultModel)
@@ -36,7 +37,7 @@ end
 
 -- Called by the toolgun. Keeping all validation on the server prevents clients
 -- from forcing arbitrary invalid models onto entities owned by other players.
-function ENT:ApplySettings(ply, model, yaw)
+function ENT:ApplySettings(ply, model, yaw, follow, navigation)
     if not IsValid(ply) then return false, "invalid player" end
 
     model = string.Trim(model or "")
@@ -57,6 +58,9 @@ function ENT:ApplySettings(ply, model, yaw)
 
     self:SetModel(model)
     self:SetAngles(Angle(0, yaw, 0))
+    self:SetFollowDance(follow == true)
+    self:SetUseNavigation(navigation == true)
+    self:UpdateFollowing()
     if IsValid(self:GetDanceLeader()) then self:PrepareGestureLayers() end
 
     return true
