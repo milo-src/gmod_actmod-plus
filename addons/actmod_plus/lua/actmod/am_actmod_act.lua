@@ -1230,7 +1230,7 @@ end
 function A_AM.ActMod:AA_RunCyc( pl )
 	if not pl.aa_aOEffAct and not pl.aa_aOSodAct then return end
 	if pl ~= LocalPlayer() and not LocalPlayer():trueShowMld(pl) then return end
-	local aCt,aCt0,cyc = pl:GetNWString("A_ActMod.Dir", "" ),pl:GetNWString("A_ActMod.TmpDir", "" ),pl:GetCycle()
+	local aCt,aCt0,cyc = pl.ActModClock and pl.ActModClock.name or pl:GetNWString("A_ActMod.Dir", "" ),pl:GetNWString("A_ActMod.TmpDir", "" ),pl:GetCycle()
 	local BastTab = A_AM.ActMod.AdScrpt
 	if istable(BastTab) and BastTab[aCt0] then BastTab[aCt0](pl,cyc,A_AM.ActMod:AA_GetFramCyc( pl,aCt,cyc )) end
 end
@@ -1329,6 +1329,7 @@ function A_AM.ActMod:aLoadAllTablAS(itsChk)
 	A_AM.ActMod.GetAllAddTabAct = {}
 	aRLoadTabsAct(itsChk)
 	aLoadTablSounds()
+	if self.Studio then self.Studio.Refresh() end
 	A_AM.ActMod.GetAllAddTabAct = {}
 	if CLIENT and A_AM.ActMod.ClearWMaterialCache then A_AM.ActMod:ClearWMaterialCache(true) end
 end
@@ -1382,7 +1383,9 @@ local function OnTaba( ply, aaData, Strg,agin,LSo ,AddC1,TESt,SRdw )
 			end
 		end
 	end
-	if istable(aaData[Strg]) and istable(aaData[Strg].ts) then aaData[Strg] = aaData[Strg].ts[isnumber(SRdw) and SRdw or 1] end
+	if istable(aaData[Strg]) and istable(aaData[Strg].ts) then
+        aaData = {[Strg] = aaData[Strg].ts[isnumber(SRdw) and SRdw or 1]}
+    end
 	if TESt then
 		return aaData[Strg]
 	else
@@ -1434,7 +1437,7 @@ end
 
 function A_AM.ActMod:AA_AddSdTbl(ply,Strg,agin,LSo,AddC1,TESt,SRdw)
 	if AddC1 then Strg = Strg .."_C1" end
-	local GtoTyp = table.Copy(A_AM.ActMod.HaseTablSounds)
+	local GtoTyp = A_AM.ActMod.HaseTablSounds
 	if GtoTyp then
 		if TESt then
 			return OnTaba( ply, GtoTyp, Strg,agin,LSo ,AddC1,TESt,SRdw )
@@ -1521,8 +1524,17 @@ function A_AM.ActMod:GetAniFromOneStart1(ply)
 	return ""
 end
 
+-- Keep menu previews local. For players the server records every explicit
+-- seek, including those issued by timed stages and interactive animations.
+local clock = A_AM.ActMod.DanceClock
+local function seekCycle(ply, cycle)
+	if CLIENT and ply.ActModClock then return end
+	ply:SetCycle(cycle)
+	if SERVER then clock.Seek(ply, cycle) end
+end
+
 local function SetCAniForSW(ply,t,Tani)
-    if not IsValid(ply) then return end
+    if not IsValid(ply) or ply.AMPManual or (CLIENT and ply.ActModClock) then return end
     local timerID = "ActModAnimLSW_|" .. ply:EntIndex()
     local StimerID = "ActModAnimSSW_|" .. ply:EntIndex()
     if timer.Exists(timerID) then timer.Remove(timerID) end
@@ -1543,7 +1555,7 @@ local function SetCAniForSW(ply,t,Tani)
                 local loopTime = CMtn.Time or sequenceDuration
                 ply:SetNWString("A_ActMod.Dir", animName)
                 local finalCycle = cycleStart
-                local T_SLP = sequenceDuration-(loopTime/playbackRate)
+                local T_SLP = playbackRate > 0 and (sequenceDuration - loopTime) / playbackRate or 0
                 if enableResume and ply.ActMod_CurTRun and sequenceDuration > 0 then
                     local elapsedTime = CurTime() - ply.ActMod_CurTRun
                     local elapsedCycles = (elapsedTime * playbackRate) / sequenceDuration
@@ -1555,7 +1567,8 @@ local function SetCAniForSW(ply,t,Tani)
                     finalCycle = startFromCycle
                 end
                 ply:ResetSequence(seq) ply:SetCycle(finalCycle) ply:SetPlaybackRate(playbackRate)
-                if loopTime and loopTime > 0 then
+                if SERVER then ply:SetNWInt("A_AM.ActRate", playbackRate) end
+                if loopTime and loopTime > 0 and playbackRate > 0 then
                     local cyclesToNext
                     if finalCycle < cycleStart then
                         cyclesToNext = cycleStart - finalCycle
@@ -1563,7 +1576,9 @@ local function SetCAniForSW(ply,t,Tani)
                         cyclesToNext = (1.0 - finalCycle) + cycleStart
                     end
                     local tTNLoop = (cyclesToNext * sequenceDuration) / playbackRate
-                    timer.Create(StimerID,math.max(tTNLoop-T_SLP,0),1, function()
+                    local first = math.max(tTNLoop - T_SLP, 0)
+                    if SERVER then clock.Seek(ply, finalCycle, first, loopTime / playbackRate, cycleStart) end
+                    timer.Create(StimerID, first, 1, function()
                         if not IsValid(ply) then return end
                         if ply:GetNWString("A_ActMod.Dir") == animName then
                             ply:SetCycle(cycleStart)
@@ -1576,12 +1591,15 @@ local function SetCAniForSW(ply,t,Tani)
                             end)
                         end
                     end)
+                elseif SERVER then
+                    clock.Seek(ply, finalCycle)
                 end
             else
                 ply:SetNWString("A_ActMod.Dir", isstring(CMtn) and CMtn or "")
                 local seq = ply:LookupSequence(CMtn)
                 if seq > -1 then
-					ply:ResetSequence(seq) ply:SetCycle(0) ply:SetPlaybackRate(1)
+					ply:ResetSequence(seq) seekCycle(ply, 0) ply:SetPlaybackRate(1)
+					if SERVER then ply:SetNWInt("A_AM.ActRate", 1) end
 				end
             end
         else
@@ -1619,7 +1637,7 @@ end
 
 
 function A_AM.ActMod:SRCycleAni(ply,cy)
-	ply:SetCycle( cy )
+	seekCycle(ply, cy)
 	if SERVER then
 		ply:SetNWString("A_ActMod.OneStart3",tostring(cy) .."|".. tostring(CurTime()))
 	end
@@ -1739,16 +1757,26 @@ function A_AM.ActMod:RLoopSond( ply,Strg,agin,time,time2,Tab2,Tab1,SRdw )
 end
 
 local function RLoopAnim( ply,agin,time,timeRAnim,CycleRAnim,ResetSequ )
+	if CLIENT and ply.ActModClock then return end
 	CycleRAnim = CycleRAnim or 0
 	local EIx = "AA_RLoop"..ply:EntIndex()
 	if timer.Exists( EIx ) then timer.Remove( EIx ) end
 	if agin and timeRAnim and timeRAnim > 0 then time = timeRAnim end
+	if SERVER and ply.ActModClockPending then
+		local period = timeRAnim and timeRAnim > 0 and timeRAnim or time
+		clock.Seek(ply, ply.ActModClockPending.cycle, time, period, CycleRAnim)
+	end
 	timer.Create(EIx,time,1,function() if IsValid( ply ) then
 		local timerID = "ActModAnimLSW_|" .. ply:EntIndex()
 		local StimerID = "ActModAnimSSW_|" .. ply:EntIndex()
 		if not timer.Exists(timerID) and not timer.Exists(StimerID) then
 			if ResetSequ then ply:ResetSequenceInfo() end
-			ply:SetCycle( CycleRAnim )
+			if SERVER and ply.ActModClock and ply.ActModClock.period == 0 then
+				-- A scripted seek interrupted the original repeating section.
+				seekCycle(ply, CycleRAnim)
+			elseif not ply.ActModClock then
+				ply:SetCycle(CycleRAnim)
+			end
 		end
 		RLoopAnim( ply,true,time,timeRAnim,CycleRAnim,ResetSequ )
 	end end )
@@ -1787,7 +1815,7 @@ local function atC_TReA( GTab,ply,AA_T,EIx,Dtime,time )
 			end
 			if GTab["ResetAni"] then ply:ResetSequenceInfo() end
 			if GTab["ResetMainAni"] and SERVER then ply:AnimRestartMainSequence() end
-			if GTab["CycleAni"] then ply:SetCycle( GTab["CycleAni"] ) end
+			if GTab["CycleAni"] then seekCycle(ply, GTab["CycleAni"]) end
 			if GTab["MoveDir"] then ply:SetNWInt( "A_ActMod.MoveDir", GTab["MoveDir"] ) end
 			if GTab["MoveSpeed"] then ply:SetNWInt( "A_AM.MoveSpeed", GTab["MoveSpeed"] ) end
 			if GTab["AalowAnim"] then ply.AalowAnim = GTab["AalowAnim"] end
@@ -1947,7 +1975,7 @@ local function aS_CR( ply,Str,agg )
 	if Str == "Rate" then
 		if ply:IsPlayer() then ply:SetNWInt( "A_AM.ActRate", agg ) elseif CLIENT then ply:SetPlaybackRate( agg ) end
 	elseif Str == "Cycle" then
-		if ply:IsPlayer() then ply:SetCycle( agg ) elseif CLIENT then ply:SetCycle( agg ) end
+		seekCycle(ply, agg)
 	end
 end
 
@@ -2130,7 +2158,7 @@ function A_AM.ActMod:StartAniAct( ply,TStr,rres,Tab1,Tab2,Strg2,RCoop,JGet,isH )
 			if RCoop and isnumber(RCoop) and string.sub( RCoop, 1,1 ) == "3" then
 				local pl2 = ply.actmod_Coop_Tply
 				if pl2 and IsValid(pl2) then
-					Cycle = pl2:GetCycle()
+					Cycle = pl2.ActModClock and clock.Phase(pl2.ActModClock, gCurTim) or pl2:GetCycle()
 					time = time - math.Remap(Cycle,0,1 ,0,Dtime)
 					OnSyne = true
 				end
@@ -2149,7 +2177,7 @@ function A_AM.ActMod:StartAniAct( ply,TStr,rres,Tab1,Tab2,Strg2,RCoop,JGet,isH )
 			if GTab["time+"] then time = time + GTab["time+"] end
 			if GTab["time-"] then time = time - GTab["time-"] end
 			if GTab["time"] then time = GTab["time"] end
-			if GTab["Cycle"] then Cycle = GTab["Cycle"] end
+			if GTab["Cycle"] and not OnSyne then Cycle = GTab["Cycle"] end
 			if GTab["Rate"] then Rate = GTab["Rate"] end
 			if GTab["timeRSond"] then timeRSond = GTab["timeRSond"] end
 			if GTab["timeRAnim"] then timeRAnim = GTab["timeRAnim"] end
@@ -2175,7 +2203,7 @@ function A_AM.ActMod:StartAniAct( ply,TStr,rres,Tab1,Tab2,Strg2,RCoop,JGet,isH )
 				end
 				if not JGet then
 					timer.Create("AA_TReA"..EIx,ttim,GTab["tC_TReA_CycleAni"][2],function()
-						if IsValid( ply ) then ply:SetCycle( GTab["tC_TReA_CycleAni"][3] ) end
+						if IsValid( ply ) then seekCycle(ply, GTab["tC_TReA_CycleAni"][3]) end
 					end)
 				end
 			end
@@ -2186,7 +2214,7 @@ function A_AM.ActMod:StartAniAct( ply,TStr,rres,Tab1,Tab2,Strg2,RCoop,JGet,isH )
 			if RCoop and isnumber(RCoop) and string.sub( RCoop, 1,1 ) == "3" then
 				local pl2 = ply.actmod_Coop_Tply
 				if pl2 and IsValid(pl2) then
-					Cycle = pl2:GetCycle()
+					Cycle = pl2.ActModClock and clock.Phase(pl2.ActModClock, gCurTim) or pl2:GetCycle()
 					if GTab and GTab["Rate"] then
 						time = Dtime / GTab["Rate"]
 					end
@@ -2200,7 +2228,10 @@ function A_AM.ActMod:StartAniAct( ply,TStr,rres,Tab1,Tab2,Strg2,RCoop,JGet,isH )
 		if not StrgRe then StrgRe = Strg end
 		if aResetAni then ply:ResetSequenceInfo() end
 		if ResetMainAni then ply:AnimRestartMainSequence() end
-		ply:SetCycle( Cycle )
+		if not JGet then
+			if SERVER and OnSyne then clock.Join(ply, ply.actmod_Coop_Tply) end
+			seekCycle(ply, Cycle)
+		end
 		local PlySLoop = 0
 		if ply:IsPlayer() then
 			PlySLoop = ply:A_ActModLoop()
@@ -2325,6 +2356,7 @@ function A_AM.ActMod:StartAniAct( ply,TStr,rres,Tab1,Tab2,Strg2,RCoop,JGet,isH )
 					end
 				else
 					timer.Create("AA_TEnd"..ply:EntIndex(),math.max(time,0),1,function() if IsValid( ply ) and (not ply:IsPlayer() or ply:A_ActMod_GetIsAct()) then
+						if ply.AMPManual or (CLIENT and ply.ActModClock and ply.ActModClock.manual) then return end
 						local OnLoop
 						if Tab1 and istable(Tab1) and Tab1[1] and string.len(Tab1[1]) > 4 and tonumber(Tab1[4]) ~= 0 then OnLoop = tonumber(Tab1[4]) end
 						if ply:IsPlayer() and (not PlySLoop or PlySLoop == 0) then PlySLoop = ply:A_ActModLoop() end
@@ -2343,6 +2375,17 @@ function A_AM.ActMod:StartAniAct( ply,TStr,rres,Tab1,Tab2,Strg2,RCoop,JGet,isH )
 							end
 						end
 					end end )
+				end
+				if SERVER and ply:IsPlayer() then
+					local seq = ply:LookupSequence(Strg)
+					if seq and seq >= 0 then
+                        local state = clock.Track(ply, Strg, seq, ply:A_ActMod_RateAct())
+                        if state and not NoStop and not agIn and state.at < gCurTim then
+                            local remain = math.max(0.01, time - (gCurTim - state.at))
+                            timer.Adjust('AA_TEnd' .. ply:EntIndex(), remain, 1)
+                            ply:SetNWInt('A_AM.ActTime', gCurTim + remain + 0.5)
+                        end
+                    end
 				end
 			end
 		end

@@ -190,7 +190,7 @@ local function Act_SGesture(ply,GStrg)
 		if NAct == "._" then
 			A_AM.ActMod.GestureSystem:StopAllGestures(ply, 0.25)
 		else
-			A_AM.ActMod.GestureSystem:PlayGesture(ply, {animation = NAct,speed = G_Speed or 1 ,cycle = G_Cycle ,weight = G_Weight ,duration = G_TEnd ,fadeIn = G_In ,fadeOut = G_Out} )
+			A_AM.ActMod.GestureSystem:PlayGesture(ply, {animation = NAct, startTime = NTim, speed = G_Speed or 1 ,cycle = G_Cycle ,weight = G_Weight ,duration = G_TEnd ,fadeIn = G_In ,fadeOut = G_Out} )
 		end
 	end
 end
@@ -198,19 +198,19 @@ end
 function A_AM.ActMod:gostrt(ply,Strg,reS,aTab2)
 	if istable(Strg) then
 		if Strg.itsG then
-			Act_SGesture(ply,Strg)
+			Act_SGesture(ply,Strg.txt)
 		else
 			local tCT = CurTime()
+			ply.ActModClockLeader = nil
 			ply.ActMod_JOneed = true
 			ply.aaThinTrue = true
 			ply.aaBThinStrt = nil
 			ply.rOn_MForward = 0
-			local Trand,T1,T2,rrr,hld,TD,noRName,RDW_Snd = tostring(tCT),{"",0,0,0,0},Strg.tBl,0,0,false,false,""
+			local Trand,T1,T2,rrr,hld,RDW_Snd = tostring(tCT),{"",0,0,0,0},Strg.tBl,0,0,""
 			if ply.ActMod_tAb and istable(ply.ActMod_tAb) and not table.IsEmpty(ply.ActMod_tAb) then
 				T1 = ply.ActMod_tAb
 				ply.aaBThinStrt = tCT + 0.5
 				if ply.aaBThinStrt then hld = ply.aaBThinStrt end
-				TD = true
 			end
 			if not ply.ActMod_OneStart then
 				ply.ActMod_OneStart = true
@@ -220,7 +220,8 @@ function A_AM.ActMod:gostrt(ply,Strg,reS,aTab2)
 			if istable(GTabActO) and istable(GTabActO.SndsC_) then
 				local GERmSd = GTabActO.SndsC_
 				if istable(GERmSd) and isnumber(GERmSd.n) and GERmSd.n > 1 then
-					RDW_Snd = math.random(GERmSd.n)
+					local shared = A_AM.ActMod.DanceClock.Shared(ply, Strg.txt)
+                    RDW_Snd = shared and shared.variant or math.random(GERmSd.n)
 				end
 			end
 			if reS then rrr = 1 end
@@ -229,11 +230,8 @@ function A_AM.ActMod:gostrt(ply,Strg,reS,aTab2)
 			ply:SetNWString("A_ActMod.OneStart1",tt1)
 			ply:SetNWString("A_ActMod.OneStart2",Trand)
 			ply:SetNWString("A_ActMod.OneStart3",Trnd)
-			if TD then
-				net.Start( "A_AM.ActMod.SvToCl_Tab" ,true )
-				 net.WriteTable( {"ActMod.SToC_ST","SToC_",{"aPlyEmot",ply:EntIndex(),tt1}} )
-				net.Broadcast()
-			end
+			-- OneStart1 and the clock persist for late joiners. A second, unreliable
+			-- start broadcast could arrive after a newer dance and rewind it.
 			hook.Run( "ActMod_sv_StartAniAct" , ply,Strg.txt,tobool(rrr) )
 			A_AM.ActMod:StartAniAct( ply,{Strg.txt,RDW_Snd},tobool(rrr),T1,T2,nil,T1[5] )
 		end

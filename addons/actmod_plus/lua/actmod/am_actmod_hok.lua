@@ -156,7 +156,12 @@ function A_AM.ActMod:SetupStartAct()
 			if not A_AM.ActMod.TauntCamera then return end
 			if A_AM.ActMod:IsVR(ply) then return end
 			if ( ply:Alive() and IsValid( ply:GetViewEntity() ) and ply:GetViewEntity() == ply ) then
-				return A_AM.ActMod.TauntCamera:CalcView( { origin = origin, angles = angles, fov = fov }, true )
+				local studio = A_AM.ActMod.Studio
+                if studio and studio.View then
+                    local view = studio.View(ply, origin, angles, fov)
+                    if view then return view end
+                end
+                return A_AM.ActMod.TauntCamera:CalcView( { origin = origin, angles = angles, fov = fov }, true )
 			end
 		end )
 		hook.Add( "CreateMove", aR .."ActMod_CreateMove", function( cmd )
@@ -164,7 +169,9 @@ function A_AM.ActMod:SetupStartAct()
 			if not IsValid(ply) then return end
 			if not ply:A_ActMod_GetIsAct() then return end
 			if not A_AM.ActMod.TauntCamera then return end
-			return A_AM.ActMod.TauntCamera:CreateMove( cmd, LocalPlayer(), true )
+			local studio = A_AM.ActMod.Studio
+            if studio and studio.FreeMove and studio.FreeMove(cmd) then return true end
+            return A_AM.ActMod.TauntCamera:CreateMove( cmd, LocalPlayer(), true )
 		end )
 	end
 end
@@ -920,10 +927,15 @@ function A_AM.ActMod:Setuphook()
 		end
 	end )
 	
-	local function IsOutOfBounds(value)
-		return value > 1 or value < -1
+	local clock = A_AM.ActMod.DanceClock
+	if CLIENT then
+		hook.Add("PrePlayerDraw", yR .."ActMod_PrePlayerDraw", function(ply)
+			if ply.ActModClock and ply:A_ActMod_GetIsAct() and not (ply.ActMod_OPT_VR and ply.ActMod_OPT_VR.NoAni) then
+				clock.Apply(ply, ply.ActModClock)
+			end
+		end)
 	end
-	
+
 	local function a_UpdateAnimation(ply,tlp)
 		if tlp then print("-tlp:",tlp) end
 		aFixRAng(ply)
@@ -933,11 +945,8 @@ function A_AM.ActMod:Setuphook()
 		if A_AM.ActMod.LuaSAnim and Wep ~= nil and (isfunction(Wep.GetNetworkVars)) and (Wep:GetState() > 0) then
 			hook.Call( "AM_UATheFirst" ,nil,ply)
 		else
-			if ply:A_ActMod_RateAct() ~= 1 then
-				ply:SetPlaybackRate( ply:A_ActMod_RateAct() )
-			else
-				ply:SetPlaybackRate( 1 )
-			end
+			local state = ply.ActModClock
+			ply:SetPlaybackRate(state and state.rate or ply:A_ActMod_RateAct())
 			return true
 		end
 	end
@@ -949,38 +958,26 @@ function A_AM.ActMod:Setuphook()
 	
 	local function a_CalcMainActivity(ply,tlp)
 		if tlp then print("-tlp:",tlp) end
-		if CLIENT then A_AM.ActMod:AA_RunCyc( ply ) end
 		local Wep
 		if aIsPlayerHoldingOurSwep and isfunction(aIsPlayerHoldingOurSwep) then Wep = aIsPlayerHoldingOurSwep(ply) end
 		if A_AM.ActMod.LuaSAnim and Wep ~= nil and (isfunction(Wep.GetNetworkVars)) and (Wep:GetState() > 0) then
 			local act = ply:LookupSequence("walk_suitcase")
 			return act, act
 		else
-			local seq = ply:A_ActMod_GetActDir()
-			local seqid = ply:LookupSequence( seq or "" )
-			if seqid == nil or seqid < 0 then return end
-			if (not ply.actmod_Coop_Tply or ply.actmod_Coop_Tply and not IsValid(ply.actmod_Coop_Tply)) and not ply.ActMod_ReaginRunAct and ply.ActMod_CurTRun and (not ply.ActMod_CurTRun or ply.ActMod_TSavCurTRun ~= ply.ActMod_CurTRun) and (ply.ActMod_CurTRun < CurTime() - 2 and ply.ActMod_CurTRun > CurTime() - 30) and (ply.actmod_TCurSeq or 0) < CurTime() then
-				ply.actmod_TCurSeq = CurTime() + 3
-				local gTimSeq = ply:SequenceDuration(seqid)
-				if gTimSeq > 30 then
-					local curTime = A_AM.ActMod:ConvertCycleToTime(ply:GetCycle(), gTimSeq)
-					local cycle = A_AM.ActMod:ConvertTimeToCycle(curTime, gTimSeq)
-					local daaT = CurTime() - ply.ActMod_CurTRun
-					local distT = daaT - curTime
-					if IsOutOfBounds(distT) then
-						local Fixcycle = A_AM.ActMod:ConvertTimeToCycle(daaT, gTimSeq)
-						ply:SetCycle( Fixcycle )
-						ply.ActMod_TSavCurTRun = ply.ActMod_CurTRun
-					end
-				else
-					ply.ActMod_TSavCurTRun = ply.ActMod_CurTRun
-				end
-			end
-			if ply:A_ActMod_RateAct() ~= 1 then
-				ply:SetPlaybackRate( ply:A_ActMod_RateAct() )
+			local state = CLIENT and ply.ActModClock
+			local seq, seqid
+			if state and ply:A_ActMod_GetWeapAct() then
+				seq, seqid = state.name, state.seq
 			else
-				ply:SetPlaybackRate( 1 )
+				seq = ply:A_ActMod_GetActDir()
+				seqid = ply:LookupSequence(seq or "")
 			end
+			if not seqid or seqid < 0 then return end
+			local rate = state and state.rate or ply:A_ActMod_RateAct()
+			if SERVER then state = clock.Track(ply, seq, seqid, rate) end
+			clock.Apply(ply, state)
+			ply:SetPlaybackRate(state and state.rate or rate)
+			if CLIENT then A_AM.ActMod:AA_RunCyc(ply) end
 			return -1, seqid or nil
 		end
 	end

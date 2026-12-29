@@ -180,8 +180,17 @@ function A_AM.ActMod.GestureSystem:PlayGesture(ply, options ,dntS)
         return false
     end
     
-    local animDuration = ply:SequenceDuration(sequence) / speed
+    local length = ply:SequenceDuration(sequence)
+    if length <= 0 then return false end
+    local animDuration = speed ~= 0 and length / math.abs(speed) or math.huge
     if duration > 0 then animDuration = duration end
+    local started = options.startTime or CurTime()
+    local age = math.max(CurTime() - started, 0)
+    -- The last networked gesture stays on the player even after its end.
+    if autoStop and not loop and age >= animDuration then return false end
+    local initialCycle = cycle
+    cycle = cycle + age * speed / length
+    cycle = loop and cycle % 1 or math.Clamp(cycle, 0, 1)
     
     local slotIndex, slotType = FindAvailableSlot(ply, forceOverride)
     
@@ -208,7 +217,11 @@ function A_AM.ActMod.GestureSystem:PlayGesture(ply, options ,dntS)
     slot.targetWeight = Weight
     slot.cycle = cycle
     slot.playbackRate = speed
-    slot.startTime = CurTime()
+    slot.startTime = started
+    slot.cycleTime = started
+    slot.initialCycle = initialCycle
+    slot.loopNumber = math.floor(initialCycle + age * speed / length)
+    slot.model = ply:GetModel()
     slot.duration = animDuration
     slot.autoStop = autoStop and not loop
     slot.loop = loop
@@ -309,6 +322,7 @@ function A_AM.ActMod.GestureSystem:SetPlaybackRate(ply, slotIndex, rate)
     if not slotIndex then return end
     local slot = ply.ActMod_GestureData.slots[slotIndex]
     if slot and slot.active then
+        slot.initialCycle, slot.cycleTime, slot.loopNumber = slot.cycle, CurTime(), 0
         slot.playbackRate = rate
     end
 end
@@ -316,18 +330,28 @@ end
 function A_AM.ActMod.GestureSystem:UpdateGestures(ply)
     if not IsValid(ply) or not ply.ActMod_GestureData then return end
     local curTime = CurTime()
-    local frameTime = FrameTime()
     local isPlayer = IsPlayer(ply)
-    
+    local data = ply.ActMod_GestureData
+    if CLIENT and isPlayer and ply:IsDormant() then
+        data.wasDormant = true
+        return
+    end
+    local resume = data.wasDormant
+    data.wasDormant = nil
+
     for i = 1, A_AM.ActMod.GestureSystem.NUM_SLOTS do
         local slot = ply.ActMod_GestureData.slots[i]
         if slot.active then
-            local timeSinceStart = curTime - slot.startTime
-			local fadeInProgress = math.min(timeSinceStart / slot.fadeInTime, 1)
+            local timeSinceStart = math.max(curTime - slot.startTime, 0)
+            local fadeInProgress = slot.fadeInTime > 0 and math.min(timeSinceStart / slot.fadeInTime, 1) or 1
+            if slot.autoStop and not slot.isFadingOut and timeSinceStart >= slot.duration then
+                slot.isFadingOut = true
+                slot.fadeOutStartTime = slot.startTime + slot.duration
+            end
 			if slot.sequence == -1 then slot.active = false slot.cycle = 0 slot.weight = 0 continue end
 			slot.weight = Lerp(fadeInProgress, 0, (slot.targetWeight or 1))
             if slot.isFadingOut then
-                local fadeOutProgress = math.min((curTime - slot.fadeOutStartTime) / slot.fadeOutTime, 1)
+                local fadeOutProgress = slot.fadeOutTime > 0 and math.Clamp((curTime - slot.fadeOutStartTime) / slot.fadeOutTime, 0, 1) or 1
                 slot.weight = Lerp(fadeOutProgress, slot.weight, 0)
                 if fadeOutProgress >= 1 then
                     slot.active = false
@@ -351,26 +375,30 @@ function A_AM.ActMod.GestureSystem:UpdateGestures(ply)
             end
             if slot.active then
 				if not slot.isFadingOut then
+					local model = ply:GetModel()
+					local changed = slot.model ~= model
+					if changed then
+						local seq = ply:LookupSequence(slot.sequenceName)
+						if not seq or seq < 0 then continue end
+						slot.model, slot.sequence = model, seq
+					end
 					local sequenceDuration = ply:SequenceDuration(slot.sequence)
 					if sequenceDuration > 0 then
-						slot.cycle = slot.cycle + (frameTime * slot.playbackRate / sequenceDuration)
-						if slot.loop then
-							while slot.cycle >= 1 do
-								slot.cycle = 0
-								if isPlayer then
-									ply:AnimSetGestureSequence(slot.slotType, slot.sequence)
-								else
-									if ply.SetLayerSequence then
-										ply:SetLayerSequence(slot.layerIndex, slot.sequence)
-									end
+						local elapsed = math.max(curTime - (slot.cycleTime or slot.startTime), 0)
+						local progress = (slot.initialCycle or 0) + elapsed * slot.playbackRate / sequenceDuration
+						local turn = math.floor(progress)
+						slot.cycle = slot.loop and progress % 1 or math.Clamp(progress, 0, 1)
+						if changed or resume or (slot.loop and slot.loopNumber ~= turn) then
+							slot.loopNumber = turn
+							if isPlayer then
+								if resume or changed then
+									ply:AddVCDSequenceToGestureSlot(slot.slotType, slot.sequence, slot.cycle, true)
+									ply:SetLayerPlaybackRate(slot.slotType, 0)
 								end
+								ply:AnimSetGestureSequence(slot.slotType, slot.sequence)
+							elseif ply.SetLayerSequence then
+								ply:SetLayerSequence(slot.layerIndex, slot.sequence)
 							end
-						else
-							slot.cycle = math.min(slot.cycle, 1)
-						end
-						if slot.autoStop and not slot.loop and timeSinceStart >= slot.duration then
-							slot.isFadingOut = true
-							slot.fadeOutStartTime = curTime
 						end
 						if isPlayer then
 							ply:SetLayerCycle(slot.slotType, slot.cycle)

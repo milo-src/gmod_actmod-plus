@@ -885,6 +885,7 @@ end
 
 local function SetChfg()
 	Chfg("autorun/sutep_actmod.lua","LuaStp",{77874,1772993585},2)
+	Chfg("actmod/bessys/am_sync.lua")
 	Chfg("actmod/am_actmod.lua","LuaBas",{56742,1776740076})
 	Chfg("actmod/am_actmod_cam.lua","LuaCam",{23300,1776684057},1)
 	Chfg("actmod/bessys/am_sys_1_sv.lua","LuaSs1",{52114,1776738931},0)
@@ -917,6 +918,14 @@ local function SetChfg()
 	Chfg("actmod/refix/a_outfitter.lua")
 	Chfg("actmod/refix/a_woswlimp.lua")
 	Chfg("actmod/am_tmmd.lua")
+	Chfg("actmod/studio/shared.lua")
+	Chfg("actmod/studio/server.lua",nil,nil,0)
+	Chfg("actmod/studio/partners.lua",nil,nil,0)
+	Chfg("actmod/studio/library.lua",nil,nil,1)
+	Chfg("actmod/studio/audio.lua",nil,nil,1)
+	Chfg("actmod/studio/stage.lua",nil,nil,1)
+	Chfg("actmod/studio/pose.lua",nil,nil,1)
+	Chfg("actmod/studio/interface.lua",nil,nil,1)
 	hook.Run( "InitLoadLuaActMod" )
 end
 

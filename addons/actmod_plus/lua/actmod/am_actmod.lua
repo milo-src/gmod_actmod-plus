@@ -310,6 +310,7 @@ end
 function A_AM.ActMod:A_ActMod_OffActing( ply,nstp,tabAgb,OnlySv )
 	if ply:A_ActMod_GetIsAct() ~= true then return end
 	
+	A_AM.ActMod.DanceClock.Clear(ply)
 	hook.Run( "ActMod_RunStopAct" , ply )
 	
 	ply.ActMod_OPT_VR = {}

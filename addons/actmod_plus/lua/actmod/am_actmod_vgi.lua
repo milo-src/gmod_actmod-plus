@@ -1365,6 +1365,7 @@ end
 local ttHuDA,ttHuDASt,ttHuDAnbb,ZDAnbb = 0,SysTime(),1,60
 
 hook.Add("HUDPaint", "ActMod_Hud", function()
+    if A_AM.ActMod.Studio and A_AM.ActMod.Studio.HideHUD and A_AM.ActMod.Studio.HideHUD() then return end
     local ply = LocalPlayer()
     if GetConVarNumber("actmod_cl_eloading") ~= 0 and A_AM.ActMod.clo_IMeun_Num > 0 and not A_AM.ActMod.A_ActMod_RedyUse and not ply.ActMod_UseMenu then
 		local WiDl
@@ -1447,7 +1448,7 @@ hook.Add("HUDPaint", "ActMod_Hud", function()
 				local zTxt = math.min(zTxt1+zTxt2,170)
 				ZW = ZW + zTxt
 			elseif (ply.ActMod_TSndJ or 0) > CurTime() then
-				Tx1,Tx2,Tx3 = "→  " ,(ply.ActMod_GNamTSndJ or "...") ,"    ".. string.rep("»", math.Round((CurTime()*6)%4))
+				Tx1,Tx2,Tx3 = "→  " ,(ply.ActMod_GNamTSndJ or "...") ,"    ".. string.rep(">", math.Round((CurTime()*6)%4))
 				zTxt1 = A_AM.ActMod.aGetTextSize(Tx1,"ActMod_a3")
 				zTxt2 = A_AM.ActMod.aGetTextSize(Tx2,"ActMod_a3")
 				zTxt3 = A_AM.ActMod.aGetTextSize("  .......","ActMod_a1")

@@ -1126,7 +1126,7 @@ end
 		local plist = frame:Add('AM4_DScrollPanel')
 		plist:Dock(FILL)
 		local OnServ = ply.ActMod_TabTSrvr and ply.ActMod_TabTSrvr == 1
-		local txtDTIP = "»!:✓"
+		local txtDTIP = ">!:✓"
 		if OnServ then
 			title(plist, aR:T("LAchievements_a1_b"))
 			ic_dit(plist, {

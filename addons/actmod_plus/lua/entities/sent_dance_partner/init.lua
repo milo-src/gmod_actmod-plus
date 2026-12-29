@@ -59,6 +59,7 @@ function ENT:ApplySettings(ply, model, yaw, follow, navigation, party)
     self:SetModel(model)
     self:SetAngles(Angle(0, yaw, 0))
     -- Party steering is server-only. Clients receive the normal navigated pose.
+    self.AMPRoute = nil
     self.PartyMode = party == true
     self:SetFollowDance(self.PartyMode or follow == true)
     self:SetUseNavigation(self.PartyMode or navigation == true)
@@ -80,7 +81,7 @@ function ENT:Use(activator)
         if IsValid(partner) then
             local leader = partner:GetDanceLeader()
             -- Do not take over another player's active troupe.
-            if leader == activator or (not unlink and not IsValid(leader)) then
+            if leader == activator or (not partner.AMPSolo and not unlink and not IsValid(leader)) then
                 if not unlink then partner:PrepareGestureLayers() end
                 partner:SetDanceLeader(unlink and NULL or activator)
                 count = count + 1
@@ -89,8 +90,8 @@ function ENT:Use(activator)
     end
 
     if unlink then
-        activator:ChatPrint("Dance Partner: отключено персонажей — " .. count .. ".")
+        activator:ChatPrint("Dance Partner: отключено персонажей - " .. count .. ".")
     else
-        activator:ChatPrint("Dance Partner: с вами синхронизировано персонажей — " .. count .. ". Используйте танец ActMod.")
+        activator:ChatPrint("Dance Partner: с вами синхронизировано персонажей - " .. count .. ". Используйте танец ActMod.")
     end
 end

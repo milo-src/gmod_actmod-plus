@@ -41,13 +41,13 @@ end
 
 function ENT:UpdateFollowing()
     stop(self)
-    followers[self] = self:GetFollowDance() or nil
+    followers[self] = self:GetFollowDance() or self.AMPRoute or nil
 end
 
 -- A Lua refresh replaces the tick hook while the placed entities survive.
 hook.Add("OnReloaded", "ActModPlus.DancePartner.RestoreFollow", function()
     for _, bot in ipairs(ents.FindByClass(DancePartner.EntityClass)) do
-        if bot:GetFollowDance() and not followers[bot] then bot:UpdateFollowing() end
+        if (bot:GetFollowDance() or bot.AMPRoute) and not followers[bot] then bot:UpdateFollowing() end
     end
 end)
 
@@ -170,6 +170,9 @@ local function advance(group, bot, goal, cursor, now)
         local side = Vector(-direction.y, direction.x, 0)
         for _, sign in ipairs(sides) do
             local detour = side * sign
+            local diagonal = (direction + detour) * 0.70710678
+            dest = walk(group, pos, diagonal * stride)
+            if dest then break end
             if clear(group, pos, pos + detour * 22) then
                 dest = walk(group, pos, detour * stride)
                 if dest then break end
@@ -177,6 +180,7 @@ local function advance(group, bot, goal, cursor, now)
         end
     end
     if not dest then return end
+    if group.points and (math.abs(dest.z - pos.z) > 18 or not group.safe(group, dest)) then return end
     bot:SetPos(dest)
     return (dest - pos):Angle().y
 end
@@ -205,7 +209,7 @@ local function updateGroup(group, now, dt)
     end
     local cursor, head, remaining = #trail, pos, 0
     for i, bot in ipairs(bots) do
-        remaining = remaining + GAP
+        remaining = remaining + (bot.AMPGap or GAP)
         while cursor > 0 do
             local length = head:Distance(trail[cursor])
             if length > remaining then break end
@@ -365,6 +369,26 @@ end
 hook.Add("OnEntityCreated", "ActModPlus.DancePartner.TraceFilter", dancersChanged)
 hook.Add("EntityRemoved", "ActModPlus.DancePartner.TraceFilter", dancersChanged)
 
+local function followRoute(bot, now, dt)
+    local group = bot.AMPRoute
+    local leader = bot:GetDanceLeader()
+    if not bot.AMPSolo and (not IsValid(leader) or not leader:GetNWBool('A_AM.ActMod.IsAct',false)) then return end
+    if group.revision ~= dancerRevision then
+        local ignore = ents.FindByClass(DancePartner.EntityClass)
+        ignore[#ignore+1] = bot:GetCreator()
+        group.hullTrace = {mins=mins,maxs=maxs,mask=MASK_PLAYERSOLID,filter=ignore,output={}}
+        group.lineTrace = {mask=MASK_PLAYERSOLID,filter=ignore,output={}}
+        group.revision, group.safe, group.party = dancerRevision, supported, true
+    end
+    local dest = group.points[group.index]
+    if bot:GetPos():DistToSqr(dest) < 14^2 then
+        group.index = group.index % #group.points + 1
+        dest, bot.Waypoints = group.points[group.index], nil
+    end
+    group.stride = dt * group.speed
+    turn(bot, advance(group, bot, dest, 0, now), dt)
+end
+
 local function updateGroups(list, now, dt)
     for leader, group in pairs(list) do
         for i = #group.bots, 1, -1 do
@@ -407,6 +431,8 @@ hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
     for bot in pairs(followers) do
         if not IsValid(bot) then
             followers[bot] = nil
+        elseif bot.AMPRoute then
+            followRoute(bot, now, dt)
         else
             local leader = bot:GetDanceLeader()
             if not IsValid(leader) or not leader:IsPlayer() or not leader:Alive()

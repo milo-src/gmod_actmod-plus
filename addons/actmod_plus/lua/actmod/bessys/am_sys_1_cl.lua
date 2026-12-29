@@ -321,7 +321,7 @@ local function LLSond(pl,A_So,A_n,GtXt,tS,center)
 								else
 									cSond = math.Remap( math.min(GetConVarNumber("actmod_cl_soundlevelother"),GetConVarNumber("actmod_sv_soundlevel")), 0, 100, 0, 1 )
 								end
-								kSond:PlayEx(math.min(volume,cSond),tS)
+								kSond:PlayEx(math.min(volume,cSond) * (A_AM.ActMod.Studio and A_AM.ActMod.Studio.Gain and A_AM.ActMod.Studio.Gain(pl) or 1),tS)
 							end
 						else
 							if kSond then kSond:ChangePitch(tS) end
@@ -365,17 +365,15 @@ function A_AM.ActMod:aPlyEmot(pl,atXt,tst)
 		pl.aSysTab["OneStart1_ID"] = atXt
 		pl.aSysTab["OneStart1"] = atXt
 		pl.aaBThinStrt = nil
-		pl:SetCycle( 0 )
+		if not pl.ActModClock then pl:SetCycle(0) end
 		if atXt ~= "" then
 			local TtXt = string.Explode("|", atXt, true)
 			if TtXt and istable(TtXt) and TtXt[2] then
+				pl.ActMod_CurTRun = tonumber(TtXt[2]) or CurTime()
 				if TtXt[1] == aOld then pl:ResetSequenceInfo() end
 				local Tab1,Tab2,rrr,SRdw = {"",0,0,0},{0,0,0,0,0},0,""
 				pl.aSysTab["OneStart3_ID"] = tostring("0|".. TtXt[2])
-				if TtXt[16] ~= "" then
-					local aty = tonumber(TtXt[16])
-					if aty > 1 then SRdw = aty end
-				end
+				if tonumber(TtXt[16]) then SRdw = tonumber(TtXt[16]) end
 				if pl == LocalPlayer() then
 					A_AM.ActMod:SetupStartAct()
 					A_AM.ActMod:A_StCamer(TtXt[15] and isstring(TtXt[15]) and string.sub( TtXt[15], 1,1 ) == "3")
@@ -415,7 +413,8 @@ function A_AM.ActMod:aPlyGer(pl,atXt,TtXt)
 		pl.aSysTab["OneStart6"] = atXt
 		if A_AM.ActMod.GestureSystem and A_AM.ActMod.GestureSystem.PlayGesture then
 			if TtXt[1] == "._" then
-				A_AM.ActMod.GestureSystem:StopAllGestures(pl, (TtXt[3] and tonumber(TtXt[3]) or 0.25))
+				local elapsed = math.max(0, CurTime() - (tonumber(TtXt[2]) or CurTime()))
+				A_AM.ActMod.GestureSystem:StopAllGestures(pl, math.max(0, (tonumber(TtXt[3]) or 0.25) - elapsed))
 			else
 				local NAct = TtXt[1]
 				local GTabActO = A_AM.ActMod.GTabActO[TtXt[1]]
@@ -430,7 +429,7 @@ function A_AM.ActMod:aPlyGer(pl,atXt,TtXt)
 					if GTabActO.G_Weight then G_Weight = GTabActO.G_Weight end
 				end
 				if TtXt[1] ~= "" and TtXt[1] ~= "nil" then G_Mat = A_AM.ActMod:RvString(TtXt[1]) ..".png" end
-				A_AM.ActMod.GestureSystem:PlayGesture(pl, {animation = NAct ,speed = G_Speed or 1 ,cycle = G_Cycle ,weight = G_Weight ,duration = G_TEnd ,fadeIn = G_In ,fadeOut = G_Out ,mat = G_Mat} )
+				A_AM.ActMod.GestureSystem:PlayGesture(pl, {animation = NAct, startTime = tonumber(TtXt[2]), speed = G_Speed or 1 ,cycle = G_Cycle ,weight = G_Weight ,duration = G_TEnd ,fadeIn = G_In ,fadeOut = G_Out ,mat = G_Mat} )
 			end
 		end
 	end
@@ -452,6 +451,7 @@ function A_AM.ActMod:aLLPly(ply)
 		if pl:A_ActMod_GetIsAct() then
 			local state = pl.aSysTab
 			local start = pl:GetNWString("A_ActMod.OneStart1", "")
+			local clock = self.DanceClock.Read(pl, start)
 			if start ~= "" and state.OneStart1_ID ~= start then
 				-- While waiting, only a new network value needs decoding.
 				if state.pendingStart ~= start then
@@ -462,14 +462,16 @@ function A_AM.ActMod:aLLPly(ply)
 					state.pendingDue = due and due > 0 and due or nil
 				end
 				pl.aaBThinStrt = state.pendingDue
-				if state.pendingValid and (not pl.aaBThinStrt or pl.aaBThinStrt < CurTime()) then
+				if state.pendingValid and (clock or not pl.aaBThinStrt or pl.aaBThinStrt < CurTime()) then
 					state.pendingStart = nil
 					A_AM.ActMod:aPlyEmot(pl)
 				end
 			elseif state.pendingStart then
 				state.pendingStart, pl.aaBThinStrt = nil, nil
 			end
-			if not pl.aaBThinStrt or pl.aaBThinStrt < CurTime() then
+			if clock then
+				if not pl:IsDormant() then self.DanceClock.Apply(pl, clock) end
+			elseif not pl.aaBThinStrt or pl.aaBThinStrt < CurTime() then
 				local cycle = pl:GetNWString("A_ActMod.OneStart3", "")
 				if cycle ~= "" and pl.aSysTab.OneStart3_ID ~= cycle then
 					local fields = string.Explode("|", cycle, true)
@@ -491,6 +493,7 @@ function A_AM.ActMod:aLLPly(ply)
 
 			A_AM.ActMod:aDrwnMDLs( pl )
 		else
+			if pl.ActModClock then self.DanceClock.Clear(pl) end
 			if pl.aSysTab.pendingStart then pl.aSysTab.pendingStart, pl.aaBThinStrt = nil, nil end
 			if pl.aSysTab and pl.aSysTab["OneStart2_ID"] ~= pl:GetNWString("A_ActMod.OneStart2","") then
 				if not pl:A_ActMod_GetIsAct() then
@@ -512,7 +515,7 @@ function A_AM.ActMod:aLLPly(ply)
 			
 		end
 		
-		if not pl.aaGThinStrt or pl.aaGThinStrt < CurTime() then
+		if not pl:IsDormant() and (not pl.aaGThinStrt or pl.aaGThinStrt < CurTime()) then
 			local gesture = pl:GetNWString("A_ActMod.OneStart6", "")
 			if gesture ~= "" and pl.aSysTab.OneStart6_ID ~= gesture then
 				local fields = string.Explode("|", gesture, true)
@@ -1004,7 +1007,7 @@ local function T_SvToCl_Tab(Tab)
 			local str = Tab[2]
 			local tbl = Tab[3]
 			if str == "SToC_" then
-				if tbl[1] == "CToS_Sond" or tbl[1] == "SetRAnim_TPly" or tbl[1] == "aPlyEmot" or tbl[1] == "SToC_AJoing" or tbl[1] == "SToC_AJoingF" or tbl[1] == "wtc_FildEnd" then
+				if tbl[1] == "CToS_Sond" or tbl[1] == "SetRAnim_TPly" or tbl[1] == "SToC_AJoing" or tbl[1] == "SToC_AJoingF" or tbl[1] == "wtc_FildEnd" then
 					A_AM.ActMod:Commt_Cl(ply,tbl)
 				end
 			end
@@ -1261,6 +1264,7 @@ function A_AM.ActMod:C_AddSond(pl,SettoG,tyyp,nnm,soundid,SSond,TimeEnd,soundmdl
 end
 
 function A_AM.ActMod:C_StopSond(pl,A_aSo,nOStop)
+    if self.Studio and self.Studio.StopMusic then self.Studio.StopMusic(pl,A_aSo) end
 	if pl and IsValid(pl) and A_aSo and isstring(A_aSo) then
 		if A_aSo == "*" then
 			A_AM.ActMod:C_StopSond(pl,"1",nOStop)
@@ -1306,7 +1310,7 @@ function A_AM.ActMod:C_StopSond(pl,A_aSo,nOStop)
 end
 
 
-local function A_aSond(pl,SSond,SettoG,aLevel,onSnd,LSo,afs)
+local function A_aSond(pl,SSond,SettoG,aLevel,onSnd,LSo,afs,native)
 	aLevel = aLevel or 100
 	A_AM.ActMod:C_StopSond(pl,SettoG or "1")
 	
@@ -1318,7 +1322,11 @@ local function A_aSond(pl,SSond,SettoG,aLevel,onSnd,LSo,afs)
 	if pl:IsPlayer() and A_AM.ActMod.OptSFPly and A_AM.ActMod.OptSFPly[pl:SteamID64()] and A_AM.ActMod.OptSFPly[pl:SteamID64()]["noSound"] then return end
 	
 	if not LSo or (LSo == "0" or LSo == "-1" or LSo == "nil") then
-		local Tosoundmdl,soundmdl
+		local studio = A_AM.ActMod.Studio
+        if not native and studio and studio.Music and studio.Music(pl,SSond,SettoG or '1',aLevel,onSnd,LSo,function()
+            A_aSond(pl,SSond,SettoG,aLevel,onSnd,LSo,afs,true)
+        end) then return end
+        local Tosoundmdl,soundmdl
 		if pl:IsPlayer() then
 			Tosoundmdl = pl
 			if pl ~= LocalPlayer() then
@@ -1354,7 +1362,7 @@ local function A_aSond(pl,SSond,SettoG,aLevel,onSnd,LSo,afs)
 					LtS = math.Remap( math.Clamp(math.min(aLevel,math.min(GetConVarNumber("actmod_cl_soundlevelother"),GetConVarNumber("actmod_sv_soundlevel"))),5,100), 0, 100, 0, 1 )
 				end
 				LtM = LtS
-				soundid:PlayEx(LtS,math.Clamp(100 * A_AM.ActMod:GetFinalTimeScale(), 0, 255))
+				soundid:PlayEx(LtS * (pl:IsPlayer() and studio and studio.Gain and studio.Gain(pl) or 1),math.Clamp(100 * A_AM.ActMod:GetFinalTimeScale(), 0, 255))
 			else
 				soundid:Stop()
 				soundid = nil
@@ -1467,30 +1475,6 @@ function A_AM.ActMod:Commt_Cl(ply,args)
 		local pll = Entity( args[2] )
 		print(">Done[RAnim]_",pl,IsValid(pll) and pll)
 		if IsValid(pl.Htxtrh) then pl.Htxtrh:Remove() end
-	elseif args[1] == "aPlyEmot" then
-		local pl = Entity( args[2] )
-		if pl and IsValid(pl) and pl:IsPlayer() and args[3] and args[3] ~= "" then
-			local atXt = args[3]
-			if atXt ~= "" then
-				local TtXt = string.Explode("|", atXt, true)
-				if TtXt and istable(TtXt) and TtXt[2] then
-					if atXt ~= "" then
-						local TtXt = string.Explode("|", atXt, true)
-						if TtXt and istable(TtXt) and TtXt[2] then
-							pl:SetNWString("A_ActMod.Dir", TtXt[1]) pl:SetNWString("A_ActMod.TmpDir", TtXt[1])
-							if TtXt[3] and TtXt[3] ~= "" then pl:SetNWString("A_ActMod_cl_actLoop", TtXt[3]) end
-							pl:SetNWBool( "A_ActMod_IsActing", true )
-							pl:SetNWString("A_ActMod.OneStart1",atXt)
-							pl:SetNWString("A_ActMod.OneStart3",tostring("0|".. TtXt[2]))
-							pl:SetNWString("A_ActMod.OneStart2",TtXt[2])
-						end
-					end
-					pl.aaBThinStrt = nil
-					if TtXt[13] and tonumber(TtXt[13]) > 0 then pl.aaBThinStrt = tonumber(TtXt[13]) end
-					A_AM.ActMod:aPlyEmot(pl,atXt,1)
-				end
-			end
-		end
 	elseif args[1] == "aPlyGer" then
 		local pl = Entity( args[2] )
 		if pl and IsValid(pl) and pl:IsPlayer() and args[3] and args[3] ~= "" then
@@ -1579,7 +1563,7 @@ end
 concommand.Add("actmod_wtc", function(ply, cmd, args)
 	if IsValid(ply) and ply:IsPlayer() then
 		local t = args[1]
-		if t == "CToS_Sond" or t == "SetRAnim_TPly" or t == "SetRAnim_DPly" or t == "aPlyEmot" or t == "aPlyGer" or t == "SToC_AJoing" or t == "SToC_AJoingF" or t == "wtc_FildEnd" or t == "StpGtur" then
+		if t == "CToS_Sond" or t == "SetRAnim_TPly" or t == "SetRAnim_DPly" or t == "aPlyGer" or t == "SToC_AJoing" or t == "SToC_AJoingF" or t == "wtc_FildEnd" or t == "StpGtur" then
 			A_AM.ActMod:Commt_Cl(ply,args)
 		end
 	end

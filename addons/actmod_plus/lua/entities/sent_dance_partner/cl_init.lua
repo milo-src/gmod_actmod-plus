@@ -30,8 +30,15 @@ local function leaderPose(leader)
         return pose
     end
 
-    pose.name = readSequence(leader, leader:GetSequence())
-    pose.cycle, pose.rate = leader:GetCycle(), leader:GetPlaybackRate()
+    local seq = leader:GetSequence()
+    pose.name = readSequence(leader, seq)
+    local state = leader.ActModClock
+    if state and state.seq == seq and A_AM and A_AM.ActMod and A_AM.ActMod.DanceClock then
+        -- Partner Think can run before the leader's first draw after re-entry.
+        pose.cycle, pose.rate = A_AM.ActMod.DanceClock.Phase(state, CurTime()), state.rate
+    else
+        pose.cycle, pose.rate = leader:GetCycle(), leader:GetPlaybackRate()
+    end
     for slot = GESTURE_SLOT_ATTACK_AND_RELOAD, GESTURE_SLOT_CUSTOM do
         local layer = pose[slot]
         layer.weight = leader:IsValidLayer(slot) and leader:GetLayerWeight(slot) or 0
@@ -237,6 +244,8 @@ local function propBone(partner, name)
     local id = bones[name]
     if id == nil then
         id = partner:LookupBone(name)
+        local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
+        if not id and studio and studio.Bone then id = studio.Bone(partner,name) end
         if id and id >= 0 then bones[name] = id end
     end
     return id
@@ -301,6 +310,10 @@ function ENT:DrawActModProp(model, params)
             renderAng:RotateAroundAxis(renderAng:Right(), yaw)
             renderAng:RotateAroundAxis(renderAng:Up(), roll)
             local scale = attachmentType == 3 and self:GetModelScale() or 1
+            local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
+            if studio and studio.Grip and isstring(params.attm) and params.attm:find('Hand',1,true) then
+                scale = scale * studio.Grip(self,boneID)
+            end
             renderPos = bonePos + renderAng:Forward() * forwardOffset * scale + renderAng:Right() * rightOffset * scale + renderAng:Up() * upOffset * scale
         end
     else
@@ -316,6 +329,10 @@ function ENT:DrawActModProp(model, params)
     if not renderPos then renderPos, renderAng = self:RelativePropPose(model) end
     if not renderPos or not renderAng then return end
 
+    local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
+    if studio and studio.ReflectProp and self:GetNWBool('AMPMirror',false) then
+        renderPos,renderAng = studio.ReflectProp(self,renderPos,renderAng)
+    end
     local size = propNumber(params, "size", 1)
     model:SetPos(renderPos)
     model:SetAngles(renderAng)
@@ -359,17 +376,31 @@ function ENT:DrawActModProps()
 end
 
 function ENT:Think()
+    local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
+    local delay, solo = 0, nil
+    if studio and studio.Interval then
+        if self:IsDormant() then
+            if self.LastPropDance then self:ClearActModProps() end
+            self:SetNextClientThink(CurTime()+0.3)
+            return true
+        end
+        delay = studio.Interval(self)
+        solo = self:GetNWString('AMPDance','')
+    end
     local leader = self:GetDanceLeader()
     if not IsValid(leader) or not leader:IsPlayer() or not leader:Alive() or leader:IsDormant() then
         leader = nil
     end
 
-    if not self.MirrorSequences or self.MirrorLeader ~= leader or self.LastMirrorModel ~= self:GetModel() then
+    if solo and solo ~= '' then leader = nil end
+    if self.AMPSolo ~= solo or not self.MirrorSequences or self.MirrorLeader ~= leader or self.LastMirrorModel ~= self:GetModel() then
         self:ResetMirror()
         self.MirrorLeader = leader
+        self.AMPSolo = solo
     end
+    local pose
     if leader then
-        local pose = leaderPose(leader)
+        pose = leaderPose(leader)
         self:MirrorLeaderAnimation(leader, pose)
         if pose.active then
             self:SyncActModProps(leader, pose)
@@ -378,7 +409,8 @@ function ENT:Think()
         end
     end
 
-    self:SetNextClientThink(CurTime())
+    if studio and studio.Partner then studio.Partner(self,leader,pose) end
+    self:SetNextClientThink(CurTime()+delay)
     return true
 end
 
@@ -391,7 +423,13 @@ function ENT:Draw(flags)
         self:SetRenderOrigin(pos)
         self:InvalidateBoneCache()
     end
-    self:DrawModel(flags)
+    local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
+    if studio and studio.DrawPartner then
+        self.AMPLastDraw = RealTime()
+        studio.DrawPartner(self,flags)
+    else
+        self:DrawModel(flags)
+    end
     if self.LastPropDance then self:DrawActModProps() end
     if self.DanceRenderPos then
         self:SetRenderOrigin()
