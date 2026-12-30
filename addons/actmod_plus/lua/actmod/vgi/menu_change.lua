@@ -294,7 +294,8 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 		ScrTIx(List, 2, self.ScaleIconsDEG / 4, List:GetBorder())
         for _, v in pairs(Buttons or {}) do
             v:SetSize(self.ScaleIconsDEG, self.ScaleIconsDEG)
-            if IsValid(v.aanu) then v.aanu:SetSize(self.ScaleIconsDEG - 10, self.ScaleIconsDEG - 10) end
+            local view = self.Underlay.modelmenu
+            if IsValid(view) and view:GetParent() == v then view:SetSize(self.ScaleIconsDEG - 10, self.ScaleIconsDEG - 10) end
         end
     end
 
@@ -909,12 +910,6 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
             -- Clipped rows need no badge updates. Clicks always check live state.
             if not s.tt or CTe >= s.tt then RefreshButton(s, CTe) end
             if hovered then
-				if s.noR then
-					if (s.ntimr or 0) < CTe then s.tkkl = math.max(s.tkkl - aRFT * 500,0) end
-				else
-					s.tkkl = math.min(s.tkkl + aRFT * 500,s.tkklMax)
-					s.ntimr = CTe + 0.3
-				end
                 if s:IsDown() then
                     s.amov2 = math.Round(Lerp(19 * aRFT, s.amov2+0.001, h / 2),3)
                 else
@@ -1001,87 +996,37 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 			end
         end
 
-		ListItem.PaintOver = function(s, w, h)
-			if ListItem:IsHovered() then
-				if ListItem.modelmenu and IsValid(ListItem.modelmenu) and ListItem.modelmenu:GetEntity() then
-					if not ListItem.t22 then
-						if ListItem.tkkl >= ListItem.tkklMax then ListItem.t22 = true
-							ListItem.modelmenu:SetVisible(true)
-							ListItem.modelmenu:ChangePage(Name)
-						end
-					end
-				elseif not ListItem.noR and ListItem.tkkl >= ListItem.tkklMax*0.9 then
-					if IsValid(self.Underlay.modelmenu) then self.Underlay.modelmenu:Remove() end
-					if string.sub(Name,1,9 ) ~= "amod_cum_" then
-						-- Allocate a preview host only after a sustained hover.
-						if not IsValid(s.aanu) then
-							s.aanu = vgui.Create("DLabel", s)
-							s.aanu:SetSize(w - 10, h - 10)
-							s.aanu:SetPos(5, 5)
-							s.aanu:SetText("")
-							s.aanu:SetAlpha(0)
-						end
-						self.Underlay.modelmenu = vgui.Create("AM4_DModelPreview", ListItem.aanu)
-						self.Underlay.modelmenu:SetVisible(false)
-						local aModelmenu = self.Underlay.modelmenu
-						aModelmenu:Dock(FILL)
-						aModelmenu.aanu = ListItem.aanu.rh
-						local zw, zh = Scroll:GetSize()
-						local bx, by = ScrW()/2-zw/2 ,ScrH()/2-zh/2 - 5
-						if self.Underlay.Dled then zh = zh + 12.5 end
-						aModelmenu.pbase = {bx, by}
-						aModelmenu.zbase = {zw, zh}
-						aModelmenu.Panelbase = Panel
-						aModelmenu.Dled = self.Underlay.Dled
-						aModelmenu.OnRemove = function(self)
-							if IsValid(self.Entity) then self.Entity:Remove() end
-							if IsValid(self.EntityT) then self.EntityT:Remove() end
-							if IsValid(aModelmenu.aanu) then aModelmenu.aanu:Remove() ListItem:SetCursor("hand") end
-							if IsValid(ListItem) then ListItem:SetCursor("hand") end
-							hook.Remove("Think", aModelmenu.LIndex)
-							LocalPlayer().ActMod_cl_MisDragging = nil
-						end
-						ListItem.modelmenu = aModelmenu
-						function aModelmenu:ChangePage(ActAnime)
-							if not ActAnime then return end
-							local ent = aModelmenu:GetEntity()
-							if ( !IsValid( ent ) ) then return end
-							ent:ResetSequence("idle_all_02")
-							ent:SetCycle(0)
-							ent:SetPlaybackRate(0)
-							ent.GLast = ListItem
-							local bx, by = Panel:LocalToScreen( 0, 0 )
-							ent.pbase = {bx, by}
-							local zw, zh = Panel:GetSize()
-							ent.zbase = {zw, zh}
-							ent.Panelbase = Panel
-							timer.Create("AA_irunAnm",0.5,1,function() if IsValid( ent ) then
-								local ve = string.lower(A_AM.ActMod:ReString(ActAnime):gsub("%s+$", ""))
-								local vt = "amod_cumact_".. ve
-								vt = vt:gsub("%s+$", "")
-								if A_AM.ActMod.GTabActO[vt] and A_AM.ActMod.GTabActO[vt]["GetName"] and A_AM.ActMod.GTabActO[vt]["ID_ACT"] and A_AM.ActMod.GTabActO[vt]["ID_ACT"] == ve then
-									ActAnime = vt
-								end
-								local RDW_Snd
-								local TTbl = A_AM.ActMod:A_ActMod_GetActString(ActAnime)
-								local GAO = istable(A_AM.ActMod.GTabActO) and A_AM.ActMod.GTabActO[TTbl.txt]
-								if istable(GAO) and istable(GAO.SndsC_) and isnumber(GAO.SndsC_.n) and GAO.SndsC_.n > 1 then RDW_Snd = math.random(GAO.SndsC_.n) end
-								A_AM.ActMod:StartAniAct(ent,{TTbl.txt,RDW_Snd},nil,{"",1,1,2},TTbl.tBl)
-							end end)
-						end
-					end
-				end
-			elseif (s.tkkl > 0 or s.modelmenu or s.t22) and not LocalPlayer().ActMod_cl_MisDragging then
-				if ListItem.t22 then ListItem.t22 = false ListItem.noR = nil ListItem.tkkl = 0
-					ListItem:SetCursor("hand")
-				elseif ListItem.tkkl > 0 then ListItem.tkkl = 0
-				end
-				if ListItem.modelmenu and IsValid(ListItem.modelmenu) and ListItem.modelmenu:GetEntity() then
-					if IsValid(ListItem.modelmenu) then hook.Remove("Think", tostring(ListItem.modelmenu.LIndex)) ListItem.modelmenu:Remove() end
-					ListItem.modelmenu = nil
-				end
-			end
-		end
+        -- Keep a single silent model across hover changes. No delay or
+        -- shared timer, and hovering a tile never captures its mouse clicks.
+        local function enter(s)
+            local mod = A_AM.ActMod
+            local studio = mod.Studio
+            if not studio or not studio.Preview then return end
+            local view = self.Underlay.modelmenu
+            if not IsValid(view) then
+                view = vgui.Create('DModelPanel',s)
+                view:SetMouseInputEnabled(false)
+                view:SetKeyboardInputEnabled(false)
+                self.Underlay.modelmenu = view
+            end
+            if view:GetParent() ~= s then view:SetParent(s) end
+            local id = GTabActO_CTA and GTabActO_CTA.ID_ACT == shv and vt or shv
+            if not mod.GTabActO[id] then
+                local data = mod:A_ActMod_GetActString(Name)
+                id = data and data.txt or id
+            end
+            s.t22 = studio.Preview(view,id)
+            s.tkkl = s.t22 and s.tkklMax or 0
+            view:SetPos(5,5)
+            view:SetSize(s:GetWide()-10,s:GetTall()-10)
+            view:SetVisible(s.t22 == true)
+        end
+        ListItem.OnCursorEntered = enter
+        ListItem.OnCursorExited = function(s)
+            local view = self.Underlay.modelmenu
+            if IsValid(view) and view:GetParent() == s then view:SetVisible(false) end
+            s.t22, s.tkkl = false, 0
+        end
     end
 
 	-- Populate visible rows first. A tab change replaces the one pending job.

@@ -22,8 +22,33 @@ function S.SetCamera(preset)
     free, lastView = nil, nil
     S.Save()
 end
+local function viewSettings(p)
+    local preset = not S.scene and options.danceViews and options.danceViews[S.Dance(p)]
+    return preset or options
+end
+function S.ExternalCamera(p)
+    return viewSettings(p).camera=='external'
+end
+local previous, returning
+function S.RememberView(view)
+    previous = view
+    returning = nil
+end
+-- The normal ActMod camera hook is removed at stop, so the short exit
+-- transition owns its own hook and yields on death, vehicles and VR.
+hook.Add('CalcView','AMP.Return',function(p,origin,angles,fov)
+    if not returning then return end
+    local t=(CurTime()-returning.at)/.28
+    if t>=1 or not p:Alive() or p:GetViewEntity()~=p or p:InVehicle() or active(p) or mod:IsVR(p) then returning=nil return end
+    t=t*t*(3-2*t)
+    local view=returning.view
+    local goal=LerpVector(t,view.origin,origin)
+    local hit=util.TraceHull({start=origin,endpos=goal,filter=p,mins=Vector(-4,-4,-4),maxs=Vector(4,4,4),mask=MASK_SOLID})
+    if hit.StartSolid then return end
+    return {origin=hit.HitPos,angles=LerpAngle(t,view.angles,angles),fov=Lerp(t,view.fov or fov,fov),drawviewer=origin:DistToSqr(hit.HitPos)>24^2}
+end)
 function S.FreeMove(cmd)
-    if options.camera ~= 'free' or not free or mod:IsVR(LocalPlayer()) then return end
+    if not free or viewSettings(LocalPlayer()).camera ~= 'free' or mod:IsVR(LocalPlayer()) then return end
     free.ang.p = math.Clamp(free.ang.p + cmd:GetMouseY()*0.02,-85,85)
     free.ang.y = free.ang.y - cmd:GetMouseX()*0.02
     cmd:ClearMovement()
@@ -58,10 +83,16 @@ end
 local autoDance, autoAngle
 local cameraTrace = {mins=Vector(-4,-4,-4),maxs=Vector(4,4,4),mask=MASK_SOLID,output={}}
 function S.View(p,origin,angles,fov)
-    local mode = options.camera
+    local settings = viewSettings(p)
+    local mode = settings.camera
     if not mode or mode == 'normal' then free,lastView=nil,nil return end
     local aim = p:WorldSpaceCenter()
-    local distance, yaw = options.zoom or 140, angles.y + (options.angle or 0)
+    local distance, yaw = settings.zoom or 140, angles.y + (settings.angle or 0)
+    if mode=='world' then yaw=settings.angle or 0 end
+    if options.autoSize then
+        local height=p:OBBMaxs().z-p:OBBMins().z
+        distance=distance*math.Clamp(height/72,.55,2.4)
+    end
     local range = GetConVarNumber('actmod_sv_rangecam')
     if range < 10 then return end
     local target,view
@@ -77,7 +108,7 @@ function S.View(p,origin,angles,fov)
         free = nil
         if mode == 'group' then
             local center,r = framing(p,aim)
-            aim, distance = center, math.max(distance,(r+42)/math.tan(math.rad((options.fov or fov)/2)))
+            aim, distance = center, math.max(distance,(r+42)/math.tan(math.rad((settings.fov or fov)/2)))
         elseif mode == 'orbit' then yaw = yaw + CurTime()*18
         elseif mode == 'auto' then
             local state = p.ActModClock
@@ -89,7 +120,7 @@ function S.View(p,origin,angles,fov)
             end
             yaw = yaw + autoAngle + 24*math.sin(t)
         end
-        target = aim - Angle(0,yaw,0):Forward()*distance + vector_up*(options.height or 24)
+        target = aim - Angle(0,yaw,0):Forward()*distance + vector_up*(settings.height or 24)
         if lastView then target = LerpVector(1-math.exp(-10*FrameTime()),lastView,target) end
     end
     local delta = target - origin
@@ -97,12 +128,46 @@ function S.View(p,origin,angles,fov)
     cameraTrace.start, cameraTrace.endpos, cameraTrace.filter = origin, target, p
     local hit = util.TraceHull(cameraTrace) or cameraTrace.output
     if hit.StartSolid then return end
-    lastView = hit.HitPos
+    -- The camera may retreat slowly but must always retract before a wall.
+    local safe = hit.HitPos
+    if lastView and hit.Hit and mode~='free' then
+        cameraTrace.endpos=LerpVector(1-math.exp(-16*FrameTime()),lastView,safe)
+        local limited=util.TraceHull(cameraTrace) or cameraTrace.output
+        if not limited.StartSolid then safe=limited.HitPos end
+    end
+    lastView = safe
     if free then free.pos = lastView end
-    return {origin=lastView, angles=view or (aim-lastView):Angle(),fov=options.fov or fov,drawviewer=true}
+    local result={origin=lastView, angles=view or (aim-lastView):Angle(),fov=settings.fov or fov,drawviewer=true}
+    S.RememberView(result)
+    return result
 end
 
 local glow = Material('sprites/light_glow02_add')
+-- Preview lighting stays inside the panel's own 3D pass.
+function S.PreviewEffects(ent,id)
+    if options.low then return end
+    if id:find('glowstick',1,true) then
+        render.SetMaterial(glow)
+        local tint=HSVToColor(RealTime()*90%360,1,1)
+        for i=1,2 do
+            local stick=ent['AAct_mdl'..i]
+            if IsValid(stick) then render.DrawSprite(stick:GetPos()+stick:GetForward()*5,10,10,tint) end
+        end
+    end
+    local spark = options.spark or id:find('snowfall',1,true) or id:find('adoration',1,true)
+    if not spark and not options.light and not options.floor then return end
+    local t = RealTime()
+    local tint = HSVToColor(((options.hue or 175)+t*24)%360,.65,1)
+    local origin=ent:GetPos()
+    render.SetMaterial(glow)
+    if options.floor or options.light then render.DrawSprite(origin+vector_up,94,15,tint) end
+    if spark then
+        for i=1,10 do
+            local a=t+i*.62832
+            render.DrawSprite(origin+Vector(28*math.cos(a),28*math.sin(a),40+30*math.sin(a*3+t)),5,5,tint)
+        end
+    end
+end
 local floorMat = Material('models/debug/debugwhite')
 local tiles, floorOrigin
 local tileTrace = {mask=MASK_SOLID_BRUSHONLY,output={}}
@@ -128,9 +193,13 @@ hook.Add('PostDrawTranslucentRenderables','AMP.Stage',function(depth,sky)
     local p = LocalPlayer()
     if not active(p) or GetConVarNumber('actmod_sv_enabled_addef') == 0 then return end
     local t = CurTime()
+    if options.adaptive then
+        S.frameCost = (S.frameCost or .016)*.96 + math.min(RealFrameTime(),.1)*.04
+        if S.frameCost>.027 then S.reduce=true elseif S.frameCost<.019 then S.reduce=false end
+    else S.reduce=false end
     local hue = ((options.hue or 175) + t*24) % 360
     local color = (options.light or options.spark) and HSVToColor(hue,0.65,1)
-    if options.light then
+    if options.light and not S.reduce then
         local light = DynamicLight(p:EntIndex()+18000)
         if light then
             light.pos, light.r, light.g, light.b = p:WorldSpaceCenter()+vector_up*60,color.r,color.g,color.b
@@ -142,7 +211,8 @@ hook.Add('PostDrawTranslucentRenderables','AMP.Stage',function(depth,sky)
         render.SetMaterial(floorMat)
         -- All tiles on a diagonal have the same tint.
         for key in pairs(palette) do palette[key] = nil end
-        for _, tile in ipairs(tiles) do
+        for i=1,#tiles,S.reduce and 2 or 1 do
+            local tile=tiles[i]
             local tint = palette[tile.offset]
             if not tint then
                 tint = HSVToColor((hue+tile.offset)%360,0.74,0.65)
@@ -154,7 +224,7 @@ hook.Add('PostDrawTranslucentRenderables','AMP.Stage',function(depth,sky)
     if options.spark then
         render.SetMaterial(glow)
         local origin = p:GetPos()
-        for i=1,16 do
+        for i=1,16,S.reduce and 2 or 1 do
             local a = t + i*math.pi/8
             render.DrawSprite(origin+Vector(56*math.cos(a),56*math.sin(a),40+32*math.sin(a*3+t)),10,10,color)
         end
@@ -191,6 +261,8 @@ hook.Add('Think','AMP.Scene',function()
 end)
 hook.Add('ActMod_RunStopAct_b','AMP.Camera',function(p)
     if p == LocalPlayer() then
+        if previous and options.returnCamera and p:Alive() then returning={at=CurTime(),view=previous} end
+        previous=nil
         lastView, free, group, tiles, floorOrigin = nil,nil,nil,nil,nil
         S.EndScene()
     end
@@ -255,4 +327,39 @@ hook.Add('HUDPaint','AMP.Info',function()
         local info = state and string.format('Сдвиг %.1f мс', (state.drift or 0)*1000) or 'Нет танца'
         label(string.format('ActMod+    %d FPS    %s    Lua %.1f МБ',1/math.max(RealFrameTime(),0.001),info,collectgarbage('count')/1024),ScrW()/2,40)
     end
+end)
+
+
+hook.Add('PostDrawTranslucentRenderables','AMP.Layout',function(depth,sky)
+    if depth or sky or not S.layoutUntil or CurTime()>S.layoutUntil then return end
+    local p=LocalPlayer()
+    if not active(p) and (not IsValid(p) or not p:Alive()) then return end
+    local count,origin,yaw=options.count or 4,p:GetPos(),Angle(0,p:EyeAngles().y,0)
+    local ignore=ents.FindByClass(class)
+    ignore[#ignore+1]=p
+    for i=1,count do
+        local v=S.Offset(options.shape or 'circle',i,count,options.gap or 60)
+        v:Rotate(yaw)
+        local pos=origin+v
+        local head=pos+vector_up*24
+        local floor=util.TraceHull({start=head,endpos=pos-vector_up*52,mins=Vector(-14,-14,0),maxs=Vector(14,14,68),mask=MASK_PLAYERSOLID,filter=ignore})
+        local ok=v:LengthSqr()<=1200^2 and floor.Hit and not floor.StartSolid and floor.HitNormal.z>.7
+            and not util.TraceLine({start=p:EyePos(),endpos=head,filter=ignore,mask=MASK_PLAYERSOLID}).Hit
+        local color=ok and Color(60,242,196) or Color(250,100,95)
+        render.DrawWireframeBox((ok and floor.HitPos or pos)+vector_up,yaw,Vector(-13,-13,0),Vector(13,13,64),color,false)
+    end
+end)
+
+-- Only hide a foreground player if their body overlaps the sight line.
+hook.Add('PrePlayerDraw','AMP.Foreground',function(other)
+    if not options.clearView or not previous then return end
+    local p=LocalPlayer()
+    if other==p or not active(p) then return end
+    local eye=previous.origin
+    local axis=p:WorldSpaceCenter()-eye
+    local length=axis:LengthSqr()
+    if length<1 then return end
+    local relative=other:WorldSpaceCenter()-eye
+    local t=relative:Dot(axis)/length
+    if t>0 and t<.95 and (relative-axis*t):LengthSqr()<20^2 then return true end
 end)

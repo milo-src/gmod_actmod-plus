@@ -683,7 +683,14 @@ local function AA_functOther( ply,Strg,Tmd1,Tmd2,Tmd3,Tmd4,CFuncton )
 	A_AM.ActMod:AA_functOther( ply,Strg,Tmd1,Tmd2,Tmd3,Tmd4,CFuncton )
 end
 
+-- Menu previews share client entity indices. Never start, cancel or
+-- inherit an in-world prop timer while browsing.
+local function propBoneExists(ply,name)
+    local studio=A_AM.ActMod.Studio
+    return ply:LookupBone(name) or CLIENT and studio and studio.Bone and studio.Bone(ply,name)
+end
 function A_AM.ActMod:AA_AddModel( ply,strg,agin )
+    local timer = ply.AMPPreview or timer
 	local Strg = strg or ply:GetNWString("A_ActMod.Dir", "") or ""
 	if string.find(string.sub(Strg,0 ,2), "f_") and !string.find(Strg, "amod") then Strg = string.Replace(Strg,"f_","") end
 	if timer.Exists( "A_AM.Mdl_1"..ply:EntIndex() ) then timer.Remove( "A_AM.Mdl_1"..ply:EntIndex() ) end
@@ -693,29 +700,29 @@ function A_AM.ActMod:AA_AddModel( ply,strg,agin )
 	local Tmd1,Tmd2,Tmd3,Tmd4 = {},{},{},{}
 
 	if Strg == "epic_sax_guy" then
-		if ply:LookupBone("ValveBiped.Bip01_R_Hand") then local hmax = A_AM.ActMod:HMX( ply ) Tmd1 = CrMdl(ply,"models/actmod/mdl_sax.mdl",nil,3,"ValveBiped.Bip01_R_Hand", nil,-1,-2,-hmax[4]*0.5+hmax[5]*0.1, nil,0,-160,-190 ,0.65,true) end
+		if propBoneExists(ply,"ValveBiped.Bip01_R_Hand") then local hmax = A_AM.ActMod:HMX( ply ) Tmd1 = CrMdl(ply,"models/actmod/mdl_sax.mdl",nil,3,"ValveBiped.Bip01_R_Hand", nil,-1,-2,-hmax[4]*0.5+hmax[5]*0.1, nil,0,-160,-190 ,0.65,true) end
 	elseif Strg == "rock_guitar" then
-		if ply:LookupBone("ValveBiped.Bip01_L_Hand") then Tmd1 = CrMdl(ply,"models/actmod/guitar_metal.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,2.5,5,-2.5, nil,70,60,-16 ,0.7,true) end
+		if propBoneExists(ply,"ValveBiped.Bip01_L_Hand") then Tmd1 = CrMdl(ply,"models/actmod/guitar_metal.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,2.5,5,-2.5, nil,70,60,-16 ,0.7,true) end
 	elseif Strg == "amod_fortnite_glowstickdance" then
-		if ply:LookupBone("ValveBiped.Bip01_R_Hand") then Tmd1 = CrMdl(ply,"models/actmod/mdl_stick.mdl",nil,3,"ValveBiped.Bip01_R_Hand", nil,-0.5,1.6,2, nil,4,-75,15 ,0.7,true) end
-		if ply:LookupBone("ValveBiped.Bip01_L_Hand") then Tmd2 = CrMdl(ply,"models/actmod/mdl_stick.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,-0.5,1.5,-3.5, nil,4,75,15 ,0.7,true) end
+		if propBoneExists(ply,"ValveBiped.Bip01_R_Hand") then Tmd1 = CrMdl(ply,"models/actmod/mdl_stick.mdl",nil,3,"ValveBiped.Bip01_R_Hand", nil,-0.5,1.6,2, nil,4,-75,15 ,0.7,true) end
+		if propBoneExists(ply,"ValveBiped.Bip01_L_Hand") then Tmd2 = CrMdl(ply,"models/actmod/mdl_stick.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,-0.5,1.5,-3.5, nil,4,75,15 ,0.7,true) end
 	elseif Strg == "amod_fortnite_cheerleader" then
-		if ply:LookupBone("ValveBiped.Bip01_R_Hand") then Tmd1 = CrMdl(ply,"models/actmod/mdl_shrub.mdl",nil,3,"ValveBiped.Bip01_R_Hand", nil,0,2,3, nil,0,90,0 ,0.4,true) end
-		if ply:LookupBone("ValveBiped.Bip01_L_Hand") then Tmd2 = CrMdl(ply,"models/actmod/mdl_shrub.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,0,2,3, nil,0,90,0 ,0.4,true) end
+		if propBoneExists(ply,"ValveBiped.Bip01_R_Hand") then Tmd1 = CrMdl(ply,"models/actmod/mdl_shrub.mdl",nil,3,"ValveBiped.Bip01_R_Hand", nil,0,2,3, nil,0,90,0 ,0.4,true) end
+		if propBoneExists(ply,"ValveBiped.Bip01_L_Hand") then Tmd2 = CrMdl(ply,"models/actmod/mdl_shrub.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,0,2,3, nil,0,90,0 ,0.4,true) end
 	elseif Strg == "touchdown_dance" then
-		if ply:LookupBone("ValveBiped.Bip01_L_Hand") then Tmd1 = CrMdl(ply,"models/actmod/mdl_afootball.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,5,3,-5, nil,0,0,0 ,1)
+		if propBoneExists(ply,"ValveBiped.Bip01_L_Hand") then Tmd1 = CrMdl(ply,"models/actmod/mdl_afootball.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,5,3,-5, nil,0,0,0 ,1)
 			timer.Create("A_AM.Mdl_1"..ply:EntIndex(),0.935,1,function() if IsValid( ply ) then
 				local ef_ = EffectData()
-				ef_:SetOrigin( ply:GetPos()+ply:GetForward()*15+ply:GetRight()*5+ply:GetUp()*5 ) util.Effect("am_f_toudo_dance",ef_, true, true)
+				ef_:SetOrigin( ply:GetPos()+ply:GetForward()*15+ply:GetRight()*5+ply:GetUp()*5 ) if not ply.AMPPreview then util.Effect("am_f_toudo_dance",ef_, true, true) end
 				AA_AdModelRemov( ply,"mdl1" )
 			end end)
 		end
 	elseif Strg == "cowbell" then
 		local hmax = A_AM.ActMod:HMX( ply )
-		if ply:LookupBone("ValveBiped.Bip01_R_Hand") then Tmd1 = CrMdl(ply,"models/props_phx/misc/potato_launcher.mdl",nil,3,"ValveBiped.Bip01_R_Hand", nil,3,1,-hmax[2]*0.6, nil,0,20,0 ,0.15,true) end
-		if ply:LookupBone("ValveBiped.Bip01_L_Hand") then Tmd2 = CrMdl(ply,"models/props_phx/wheelaxis.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,3.5,2,-0.5, nil,0,-10,-0 ,0.35,true) end
+		if propBoneExists(ply,"ValveBiped.Bip01_R_Hand") then Tmd1 = CrMdl(ply,"models/props_phx/misc/potato_launcher.mdl",nil,3,"ValveBiped.Bip01_R_Hand", nil,3,1,-hmax[2]*0.6, nil,0,20,0 ,0.15,true) end
+		if propBoneExists(ply,"ValveBiped.Bip01_L_Hand") then Tmd2 = CrMdl(ply,"models/props_phx/wheelaxis.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,3.5,2,-0.5, nil,0,-10,-0 ,0.35,true) end
 	elseif Strg == "make_it_rain_v2" then
-		if ply:LookupBone("ValveBiped.Bip01_L_Hand") then
+		if propBoneExists(ply,"ValveBiped.Bip01_L_Hand") then
 			if agin then
 				Tmd1 = CrMdl(ply,"models/actmod/Money_v2.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,4.5,0,1.5, nil,80,15,5 ,1,true)
 			else
@@ -726,9 +733,9 @@ function A_AM.ActMod:AA_AddModel( ply,strg,agin )
 			end
 		end
 	elseif Strg == "guitar_walk" then
-		if ply:LookupBone("ValveBiped.Bip01_L_Hand") then Tmd1 = CrMdl(ply,"models/actmod/guitar_metal.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,1.8,5,-2.5, nil,50,60,-46 ,0.7,true) end
+		if propBoneExists(ply,"ValveBiped.Bip01_L_Hand") then Tmd1 = CrMdl(ply,"models/actmod/guitar_metal.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,1.8,5,-2.5, nil,50,60,-46 ,0.7,true) end
 	elseif Strg == "amod_fortnite_cerealbox" then
-		if ply:LookupBone("ValveBiped.Bip01_R_Hand") then
+		if propBoneExists(ply,"ValveBiped.Bip01_R_Hand") then
 			if agin then
 				Tmd1 = CrMdl(ply,"models/actmod/chocorings.mdl",nil,3,"ValveBiped.Bip01_R_Hand", nil,1.6,5,-7.5, nil,0,0,20 ,0.5,true)
 			else
@@ -742,11 +749,11 @@ function A_AM.ActMod:AA_AddModel( ply,strg,agin )
 			end
 		end
 	elseif Strg == "amod_fortnite_cyclone" then
-		if ply:LookupBone("ValveBiped.Bip01_R_Hand") then
+		if propBoneExists(ply,"ValveBiped.Bip01_R_Hand") then
 			Tmd1 = CrMdl(ply,"models/actmod/mic.mdl",nil,3,"ValveBiped.Bip01_R_Hand", nil,-3.5,-1.5,-10, nil,-10,201,0 ,0.9,true)
 		end
 	elseif Strg == "amod_fortnite_intermission" then
-		if ply:LookupBone("ValveBiped.Bip01_R_Hand") and ply:LookupBone("ValveBiped.Bip01_L_Hand") then
+		if propBoneExists(ply,"ValveBiped.Bip01_R_Hand") and propBoneExists(ply,"ValveBiped.Bip01_L_Hand") then
 			local hmax = A_AM.ActMod:CBoneAniDistance( ply ,Strg,0.10087719559669 ,"ValveBiped.Bip01_R_Hand","ValveBiped.Bip01_L_Hand" )
 			if A_AM.ActMod:AA_SubMF( ply,"F" ) then
 				Tmd1 = CrMdl(ply,"models/actmod/prop/banner_afk.mdl",nil,2,"ValveBiped.Bip01_R_Hand", nil,hmax*0.21,-hmax*0.51,0, Angle(-5,-7,180),nil,nil,nil ,hmax*0.052)
@@ -755,7 +762,7 @@ function A_AM.ActMod:AA_AddModel( ply,strg,agin )
 			end
 		end
 	elseif Strg == "amod_fortnite_thrive" then
-		if ply:LookupBone("ValveBiped.Bip01_R_Hand") and ply:LookupBone("ValveBiped.Bip01_L_Hand") then
+		if propBoneExists(ply,"ValveBiped.Bip01_R_Hand") and propBoneExists(ply,"ValveBiped.Bip01_L_Hand") then
 			local Bmax = A_AM.ActMod:HMX( ply )
 			local hmax = Bmax[4]
 			local fmax = (Bmax[2]-23.17)
@@ -767,14 +774,14 @@ function A_AM.ActMod:AA_AddModel( ply,strg,agin )
 			end
 		end
 	elseif Strg == "amod_fortnite_indigoapple" then
-		if ply:LookupBone("ValveBiped.Bip01_Head1") then
+		if propBoneExists(ply,"ValveBiped.Bip01_Head1") then
 			local hmax = A_AM.ActMod:HMX( ply )
 			local px,py,pz = 20,10,10
 			Tmd1 = CrMdl(ply,"models/actmod/propani_01.mdl",nil,-1,"", nil,2-hmax[3]*0.05,nil,nil, nil,nil,nil,nil ,1)
 			Tmd2 = CrMdl(ply,"models/actmod/prop/cell_phone.mdl",nil,-2,"", nil,nil,nil,nil, nil,nil,nil,nil ,hmax[3]*0.02)
 		end
 	elseif Strg == "amod_fortnite_adoration" then
-		if ply:LookupBone("ValveBiped.Bip01_R_Hand") and ply:LookupBone("ValveBiped.Bip01_L_Hand") then
+		if propBoneExists(ply,"ValveBiped.Bip01_R_Hand") and propBoneExists(ply,"ValveBiped.Bip01_L_Hand") then
 		local aat = 13
 		if agin then aat = aat-0.5 end
 			timer.Create("A_AM.Mdl_1"..ply:EntIndex(),aat,1,function() if IsValid( ply ) then
@@ -901,7 +908,7 @@ function A_AM.ActMod:AA_AddModel( ply,strg,agin )
 		local hmax2 = A_AM.ActMod:HMd( ply,"models/actmod/prop/marionette_lead_guitar_gadget.mdl" ,Strg,"LeadGuitar_Prop",0 ,"ValveBiped.Bip01_R_Hand","JNT_global_guitar" )
 		Tmd1 = CrMdl(ply,"models/actmod/prop/marionette_lead_guitar_gadget.mdl",nil,-1,"", Vector(0,0,0),nil,nil,nil, Angle(0,90,0),nil,nil,nil ,hmax2[1]/hmax[3]*hmax[3]*1.45)
 	elseif Strg == "aaaaa" then
-		local pos_,px,py,pz = ply:GetBonePosition( ply:LookupBone("ValveBiped.Bip01_L_Hand") ) ,3.1,-1.5,-2
+		local pos_,px,py,pz = ply:GetBonePosition( propBoneExists(ply,"ValveBiped.Bip01_L_Hand") ) ,3.1,-1.5,-2
 		Tmd1 = CrMdl(ply,"models/actmod/prop/abstract_mirror.mdl",nil,3,"ValveBiped.Bip01_L_Hand", nil,pz-py*2,px,py, nil,-5,-5,45 ,1)
 		timer.Create("A_AM.Mdl_1"..ply:EntIndex(),10,1,function() if IsValid( ply ) then AA_AdModelRemov( ply,"*" ) end end)
 	else

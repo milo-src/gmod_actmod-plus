@@ -571,6 +571,7 @@ function PANEL:Paint()
 		render.SetColorModulation( 1, 1, 1 )
 		for i = 0, 6 do if self.DirectionalLight[ i ] then render.SetModelLighting( i, 1.4, 1.4, 1.2 ) end end
 		self.Entity:DrawModel()
+        if self.AMPClip then self:PostDrawModel(self.Entity) end
 		self:DrawOtherModels()
 		A_AM.ActMod.WM3D.Draw(
 			textPos, textAng,
@@ -642,7 +643,7 @@ function PANEL:LayoutEntity()
 	local aModelmenu,FTi,RFTi = self,FrameTime(),RealFrameTime()
 	local ent = self:GetEntity()
 	ent:SetEyeTarget(self:GetCamPos())
-	ent:FrameAdvance(FTi)
+	if self.AMPClip then A_AM.ActMod.Studio.PreviewFrame(self,ent) else ent:FrameAdvance(FTi) end
 	local ap0 = A_AM.ActMod:GetEntityBoneCenter(ent)
 	local mx, my = gui.MousePos()
 	local sx, sy = self:LocalToScreen(0, 0)

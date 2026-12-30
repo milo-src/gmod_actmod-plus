@@ -157,11 +157,14 @@ function A_AM.ActMod:SetupStartAct()
 			if A_AM.ActMod:IsVR(ply) then return end
 			if ( ply:Alive() and IsValid( ply:GetViewEntity() ) and ply:GetViewEntity() == ply ) then
 				local studio = A_AM.ActMod.Studio
+                if studio and studio.ExternalCamera and studio.ExternalCamera(ply) then return end
                 if studio and studio.View then
                     local view = studio.View(ply, origin, angles, fov)
                     if view then return view end
                 end
-                return A_AM.ActMod.TauntCamera:CalcView( { origin = origin, angles = angles, fov = fov }, true )
+                local view = A_AM.ActMod.TauntCamera:CalcView( { origin = origin, angles = angles, fov = fov }, true )
+                if view and studio and studio.RememberView then studio.RememberView(view) end
+                return view
 			end
 		end )
 		hook.Add( "CreateMove", aR .."ActMod_CreateMove", function( cmd )
@@ -170,6 +173,7 @@ function A_AM.ActMod:SetupStartAct()
 			if not ply:A_ActMod_GetIsAct() then return end
 			if not A_AM.ActMod.TauntCamera then return end
 			local studio = A_AM.ActMod.Studio
+            if studio and studio.ExternalCamera and studio.ExternalCamera(ply) then return end
             if studio and studio.FreeMove and studio.FreeMove(cmd) then return true end
             return A_AM.ActMod.TauntCamera:CreateMove( cmd, LocalPlayer(), true )
 		end )
@@ -482,7 +486,11 @@ function A_AM.ActMod:Setuphook()
 				return prop.ActModIndex
 			end
 			local id
-			if attachment then id = pl:LookupAttachment(name) else id = pl:LookupBone(name) end
+			if attachment then id = pl:LookupAttachment(name) else
+                id = pl:LookupBone(name)
+                local studio=A_AM.ActMod.Studio
+                if not id and studio and studio.Bone and name then id=studio.Bone(pl,name) end
+            end
 			if id and (not attachment or id > 0) then
 				prop.ActModRig, prop.ActModPoint = rig, name
 				prop.ActModAttachment, prop.ActModIndex = attachment, id
@@ -556,10 +564,15 @@ function A_AM.ActMod:Setuphook()
 						local bone1 = propIndex(model, pl, params.attm, false)
 						if not bone1 then return end
 						local position, angles = pl:GetBonePosition(bone1)
+                        if not position or not angles then return end
+                        local studio=A_AM.ActMod.Studio
+                        local held=studio and studio.Grip and params.attm and params.attm:find('Hand',1,true)
+                        if held then Asz=Asz*studio.Grip(pl,bone1) end
 						angles:RotateAroundAxis(angles:Forward(), params["ang_p"])
 						angles:RotateAroundAxis(angles:Right(), params["ang_y"])
 						angles:RotateAroundAxis(angles:Up(), params["ang_r"])
 						local apos = position + (angles:Forward()*params["pos_fo"]*Asz +angles:Right()*params["pos_ri"]*Asz + angles:Up()*params["pos_up"]*Asz)
+                        if held and studio.Clearance then apos=studio.Clearance(pl,apos) end
 						model:SetPos( apos )
 						model:SetAngles(angles)
 						setPropPose(params, apos, angles)
@@ -820,6 +833,27 @@ function A_AM.ActMod:Setuphook()
 					ply.ActMod_GPl2TSndJ = nil
 					ply.ActMod_GNamTSndJ = ""
 				end
+				if bind=="+use" and pressed and not ply:InVehicle() and not ply:IsTyping() and not input.IsKeyDown(KEY_LSHIFT) and not input.IsKeyDown(KEY_RSHIFT) then
+                    local tr = ply:GetEyeTrace()
+                    local target = tr.Entity
+                    local studio = A_AM.ActMod.Studio
+                    if studio and studio.Play and studio.options.useJoin ~= false
+                        and IsValid(target) and target:IsPlayer() and target:Alive()
+                        and target:A_ActMod_GetIsAct() and tr.HitPos:DistToSqr(ply:EyePos()) < 220^2 then
+                        local id = studio.Dance(target)
+                        if A_AM.ActMod.GTabActCoop and A_AM.ActMod.GTabActCoop[id] then
+                            if GetConVarNumber('actmod_sv_alowdsyn') > 0 and (ply.ActMod_TSndJ or 0) < CurTime()
+                                and A_AM.ActMod:aGetLookTPly(ply) == target then
+                                ply.ActMod_TSndJ = CurTime() + 2
+                                A_AM.ActMod:cl_AdJoing(ply,target,{ply:GetPos(),ply:GetAngles()})
+                                return true
+                            end
+                        elseif studio.ID(id) and A_AM.ActMod.GTabActO[id] then
+                            studio.Play(id)
+                            return true
+                        end
+                    end
+                end
 				if input.IsKeyDown(KEY_LSHIFT) or input.IsKeyDown(KEY_RSHIFT) then
 					if (ply.ActMod_cam_tisp or 0) < CurTime() and (ply.ActMod_TSndJ or 0) < CurTime() then
 						ply.ActMod_GPl2TSndJ = nil
@@ -1184,28 +1218,11 @@ function A_AM.ActMod:Setuphook()
 			if not A_AM.ActMod.OneEditForHook_sv then
 				A_AM.ActMod.OneEditForHook_sv = true
 				
-				if GetConVarNumber("actmod_sv_syrhook") == 1 or GetConVarNumber("actmod_sv_syrhook") == 3 then
-					local OriginalHookCall = hook.Call
-					hook.Call = function(hookName, gamemode, ...)
-						if hookName == "PlayerCanPickupWeapon" then
-							local args = {...}
-							if args[1] and IsValid(args[1]) and args[2]:GetClass() == "aact_weapact" then args[2].GiveTo = args[1] return true end
-						elseif hookName == "UpdateAnimation" or hookName == "CalcMainActivity" then
-							local args = {...}
-							local ply = args[1]
-							if ply:GetNWBool( "A_AM.ActMod.IsAct", false ) and (not ply.ActMod_OPT_VR or istable(ply.ActMod_OPT_VR) and not ply.ActMod_OPT_VR["NoAni"]) then
-								return
-							end
-						end
-						return OriginalHookCall(hookName, gamemode, ...)
-					end
-				end
-				
 				if GetConVarNumber("actmod_sv_syrhook") == 2 or GetConVarNumber("actmod_sv_syrhook") == 3 then
 					local PCPWHooks = hook.GetTable().PlayerCanPickupWeapon or {}
 					if istable(PCPWHooks) then
 						for name, func in pairs(PCPWHooks) do
-							if A_AM.ActMod:CTSkipHookThis("PlayerCanPickupWeapon",name) then
+							if isstring(name) and not name:find("ActMod",1,true) and not name:find("AMP.",1,true) and A_AM.ActMod:CTSkipHookThis("PlayerCanPickupWeapon",name) then
 								hook.Remove("PlayerCanPickupWeapon", name)
 								hook.Add("PlayerCanPickupWeapon", name, function(ply, weap, ...)
 									if ply and IsValid(ply) and weap:GetClass() == "aact_weapact" then weap.GiveTo = ply return true end
@@ -1218,7 +1235,7 @@ function A_AM.ActMod:Setuphook()
 					local aUPHooks = hook.GetTable().UpdateAnimation or {}
 					if istable(aUPHooks) then
 						for name, func in pairs(aUPHooks) do
-							if A_AM.ActMod:CTSkipHookThis("UpdateAnimation",name) then
+							if isstring(name) and not name:find("ActMod",1,true) and not name:find("AMP.",1,true) and A_AM.ActMod:CTSkipHookThis("UpdateAnimation",name) then
 								hook.Remove("UpdateAnimation", name)
 								hook.Add("UpdateAnimation", name, function(ply, ...)
 									if ply:GetNWBool( "A_AM.ActMod.IsAct", false ) and (not ply.ActMod_OPT_VR or istable(ply.ActMod_OPT_VR) and not ply.ActMod_OPT_VR["NoAni"]) then
@@ -1234,7 +1251,7 @@ function A_AM.ActMod:Setuphook()
 					local aCMAHooks = hook.GetTable().CalcMainActivity or {}
 					if istable(aCMAHooks) then
 						for name, func in pairs(aCMAHooks) do
-							if A_AM.ActMod:CTSkipHookThis("CalcMainActivity",name) then
+							if isstring(name) and not name:find("ActMod",1,true) and not name:find("AMP.",1,true) and A_AM.ActMod:CTSkipHookThis("CalcMainActivity",name) then
 								hook.Remove("CalcMainActivity", name)
 								hook.Add("CalcMainActivity", name, function(ply, ...)
 									if ply:GetNWBool( "A_AM.ActMod.IsAct", false ) and (not ply.ActMod_OPT_VR or istable(ply.ActMod_OPT_VR) and not ply.ActMod_OPT_VR["NoAni"]) then
@@ -1259,7 +1276,7 @@ function A_AM.ActMod:Setuphook()
 					local aCMAHooks = hook.GetTable().CalcMainActivity or {}
 					if istable(aCMAHooks) then
 						for name, func in pairs(aCMAHooks) do
-							if A_AM.ActMod:CTSkipHookThis("CalcMainActivity",name) then
+							if isstring(name) and not name:find("ActMod",1,true) and not name:find("AMP.",1,true) and A_AM.ActMod:CTSkipHookThis("CalcMainActivity",name) then
 								hook.Remove("CalcMainActivity", name)
 								hook.Add("CalcMainActivity", name, function(ply, ...)
 									if ply:GetNWBool( "A_AM.ActMod.IsAct", false ) and (not ply.ActMod_OPT_VR or istable(ply.ActMod_OPT_VR) and not ply.ActMod_OPT_VR["NoAni"]) then
@@ -1272,32 +1289,14 @@ function A_AM.ActMod:Setuphook()
 						end
 					end
 					
-					local OriginalHookCall = hook.Call
-					hook.Call = function(hookName, gamemode, ...)
-						if hookName == "HUDWeaponPickedUp" then
-							local args = {...}
-							if args[1]:GetClass() == "aact_weapact" then return false end
-						end
-						if hookName == "CalcView" then
-							local args = {...}
-							local ply = args[1]
-							if IsValid(ply) and ply:GetNWBool( "A_AM.ActMod.IsAct", false ) then return end
-						elseif hookName == "UpdateAnimation" or hookName == "CalcMainActivity" then
-							local args = {...}
-							local ply = args[1]
-							if ply:GetNWBool( "A_AM.ActMod.IsAct", false ) and (not ply.ActMod_OPT_VR or istable(ply.ActMod_OPT_VR) and not ply.ActMod_OPT_VR["NoAni"]) then
-								return
-							end
-						end
-						return OriginalHookCall(hookName, gamemode, ...)
-					end
+
 				end
 				
 				if GetConVarNumber("actmod_sv_syrhook") == 2 or GetConVarNumber("actmod_sv_syrhook") == 3 then
 					local calcViewHooks = hook.GetTable().HUDWeaponPickedUp or {}
 					if istable(calcViewHooks) then
 						for name, func in pairs(calcViewHooks) do
-							if A_AM.ActMod:CTSkipHookThis("HUDWeaponPickedUp",name) then
+							if isstring(name) and not name:find("ActMod",1,true) and not name:find("AMP.",1,true) and A_AM.ActMod:CTSkipHookThis("HUDWeaponPickedUp",name) then
 								hook.Remove("HUDWeaponPickedUp", name)
 								hook.Add("HUDWeaponPickedUp", name, function(we, ...)
 									if we:GetClass() == "aact_weapact" then return false end
@@ -1310,10 +1309,11 @@ function A_AM.ActMod:Setuphook()
 					local calcViewHooks = hook.GetTable().CalcView or {}
 					if istable(calcViewHooks) then
 						for name, func in pairs(calcViewHooks) do
-							if A_AM.ActMod:CTSkipHookThis("CalcView",name) then
+							if isstring(name) and not name:find("ActMod",1,true) and not name:find("AMP.",1,true) and A_AM.ActMod:CTSkipHookThis("CalcView",name) then
 								hook.Remove("CalcView", name)
 								hook.Add("CalcView", name, function(ply, ...)
-									if ply:GetNWBool( "A_AM.ActMod.IsAct", false ) then return end
+									local studio=A_AM.ActMod.Studio
+                                    if ply:GetNWBool("A_AM.ActMod.IsAct",false) and not (studio and studio.ExternalCamera and studio.ExternalCamera(ply)) then return end
 									return func(ply, ...)
 								end)
 							end
@@ -1323,7 +1323,7 @@ function A_AM.ActMod:Setuphook()
 					local aUPHooks = hook.GetTable().UpdateAnimation or {}
 					if istable(aUPHooks) then
 						for name, func in pairs(aUPHooks) do
-							if A_AM.ActMod:CTSkipHookThis("UpdateAnimation",name) then
+							if isstring(name) and not name:find("ActMod",1,true) and not name:find("AMP.",1,true) and A_AM.ActMod:CTSkipHookThis("UpdateAnimation",name) then
 								hook.Remove("UpdateAnimation", name)
 								hook.Add("UpdateAnimation", name, function(ply, ...)
 									if ply:GetNWBool( "A_AM.ActMod.IsAct", false ) and (not ply.ActMod_OPT_VR or istable(ply.ActMod_OPT_VR) and not ply.ActMod_OPT_VR["NoAni"]) then

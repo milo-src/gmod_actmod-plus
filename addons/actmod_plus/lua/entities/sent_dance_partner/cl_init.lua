@@ -240,6 +240,7 @@ function ENT:SyncActModProps(leader, pose)
     -- definitions once, without replaying the player's sound/effect scripts.
     -- Never bring back a prop after the player deliberately removed it.
     local act = A_AM and A_AM.ActMod
+    if self.FallbackProps and act and act.RepairProps then act:RepairProps(self) end
     if dance == "" or self.FallbackProps or CurTime() < self.FallbackAt
         or not act or not isfunction(act.AA_AddModel) or not isfunction(act.AddCrMdl) then return end
     for slot = 1, 4 do
@@ -361,10 +362,13 @@ function ENT:DrawActModProp(model, params)
         renderPos = (self.DanceRenderPos or self:GetPos()) + (pos or Vector()) + axes:Forward() * forwardOffset + axes:Right() * rightOffset + axes:Up() * upOffset
     end
 
-    if not renderPos then renderPos, renderAng = self:RelativePropPose(model) end
+    if not renderPos and self.RelativePropPose then renderPos, renderAng = self:RelativePropPose(model) end
     if not renderPos or not renderAng then return end
 
     local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
+    if studio and studio.Clearance and attachmentType==3 and isstring(params.attm) and params.attm:find('Hand',1,true) then
+        renderPos=studio.Clearance(self,renderPos)
+    end
     if studio and studio.ReflectProp and self:GetNWBool('AMPMirror',false) then
         renderPos,renderAng = studio.ReflectProp(self,renderPos,renderAng)
     end
@@ -452,7 +456,14 @@ function ENT:Think()
     return true
 end
 
+function ENT:GetPlayerColor()
+    return self:GetNWVector('AMPColor',Vector(1,1,1))
+end
+
 function ENT:Draw(flags)
+    local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
+    if studio and studio.options and studio.options.hideOthers and self:GetNWEntity('AMPOwner')~=LocalPlayer()
+        and self:GetDanceLeader()~=LocalPlayer() then return end
     local frame = FrameNumber()
     local refresh = self.AMPDrawFrame ~= frame
     if refresh then
@@ -468,7 +479,6 @@ function ENT:Draw(flags)
         self:SetRenderOrigin(pos)
     end
     if refresh or self.DanceRenderPos then self:InvalidateBoneCache() end
-    local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
     if studio and studio.DrawPartner then
         studio.DrawPartner(self,flags)
     else
@@ -482,5 +492,7 @@ function ENT:Draw(flags)
 end
 
 function ENT:OnRemove()
+    local studio = A_AM and A_AM.ActMod and A_AM.ActMod.Studio
+    if studio and studio.ClearPose then studio.ClearPose(self) end
     self:ClearActModProps()
 end

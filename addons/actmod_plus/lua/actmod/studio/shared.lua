@@ -83,3 +83,35 @@ net.Receive(S.channel, function(bits, ply)
 end)
 
 S.Packs()
+
+function S.Offset(shape, i, count, gap)
+    local t = 2 * math.pi * (i - 1) / count
+    local r = math.max(1, count / 6) * gap
+    if shape == 'arc' then
+        local angle = count == 1 and 0 or math.pi*((i-1)/(count-1)-.5)
+        return Vector(-math.cos(angle),math.sin(angle),0)*math.max(1,(count-1)/math.pi)*gap
+    end
+    if shape == 'spiral' then
+        local angle = (i-1)*2.39996323
+        return Vector(math.cos(angle),math.sin(angle),0)*math.sqrt(i)*gap*.8
+    end
+    if shape == 'circle' then return Vector(math.cos(t), math.sin(t), 0) * r end
+    if shape == 'heart' then
+        local x = 13 * math.cos(t) - 5 * math.cos(2*t) - 2 * math.cos(3*t) - math.cos(4*t)
+        return Vector(x / 16, math.sin(t)^3, 0) * r
+    end
+    if shape == 'star' then
+        -- Walk the ten edges of a five-point star at any group size.
+        local u = 10 * (i-1) / count
+        local edge = math.floor(u)
+        local f = u-edge
+        local a, b = edge * math.pi/5, (edge+1) * math.pi/5
+        local outer = edge%2 == 0
+        local left, right = (1-f)*(outer and 1 or .48), f*(outer and .48 or 1)
+        return Vector(math.cos(a)*left+math.cos(b)*right,math.sin(a)*left+math.sin(b)*right,0) * r
+    end
+    local width = shape == 'line' and count or math.ceil(math.sqrt(count))
+    local row = math.floor((i - 1) / width)
+    local col = (i - 1) % width - (math.min(width, count - width * row) - 1) / 2
+    return Vector(-row-1, col + (shape == 'stagger' and row % 2 / 2 or 0), 0) * gap
+end

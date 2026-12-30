@@ -24,6 +24,7 @@ end
 
 -- Ease into and out of a turn, taking the short arc across +/-180 degrees.
 local function turn(bot, heading, dt)
+    if bot.AMPLook then heading = (bot.AMPLook-bot:GetPos()):Angle().y end
     if heading then bot.DanceHeading = heading end
     if not bot.DanceHeading then return end
     local yaw = bot:GetAngles().y
@@ -41,7 +42,7 @@ end
 
 function ENT:UpdateFollowing()
     stop(self)
-    followers[self] = self:GetFollowDance() or self.AMPRoute or nil
+    followers[self] = self:GetFollowDance() or self.AMPRoute or self.AMPLayout or self.AMPLook or nil
 end
 
 -- A Lua refresh replaces the tick hook while the placed entities survive.
@@ -260,6 +261,18 @@ local function updateGroup(group, now, dt)
             if wall.Hit then goal = wall.HitPos - step end
         end
         local heading = advance(group, bot, goal, cursor, now)
+        if heading or bot:GetPos():DistToSqr(goal)<16^2 then
+            bot.AMPStalled=nil
+        elseif not bot.AMPStalled then bot.AMPStalled=now
+        elseif now-bot.AMPStalled>0.8 then
+            bot.Waypoints,bot.NextRoute,bot.AMPStalled=nil,nil,now
+            -- Try a nearby safe step before retrying the path.
+            local dir = (goal-bot:GetPos()):Angle():Right()
+            for _,sign in ipairs(sides) do
+                local dest=walk(group,bot:GetPos(),dir*(sign*group.stride))
+                if dest and math.abs(dest.z-bot:GetPos().z)<=18 then bot:SetPos(dest) break end
+            end
+        end
         turn(bot, heading, dt)
     end
     if cursor > 48 then
@@ -391,9 +404,10 @@ local function updateParty(group, now, dt)
         for _, bot in ipairs(group.bots) do sum = sum + bot:GetPos() end
         group.center = sum / #group.bots
     end
-    group.radius = math.Clamp(56 * math.sqrt(#group.bots), 112, 184)
+    local radius = math.Clamp(56 * math.sqrt(#group.bots), 112, 184)
     local stride = movementStride(group, group.leader:GetPos(), dt)
     for _, bot in ipairs(group.bots) do
+        group.radius = bot.AMPRadius or radius
         steerParty(group, bot, stride, now, dt)
     end
 end
@@ -421,10 +435,15 @@ end
 hook.Add("OnEntityCreated", "ActModPlus.DancePartner.TraceFilter", dancersChanged)
 hook.Add("EntityRemoved", "ActModPlus.DancePartner.TraceFilter", dancersChanged)
 
+function ENT:MoveToLayout(dest,yaw)
+    self.AMPLayout = {points={dest},index=1,trail={},speed=90,yaw=yaw,expires=CurTime()+20}
+    self:UpdateFollowing()
+end
+
 local function followRoute(bot, now, dt)
-    local group = bot.AMPRoute
+    local group = bot.AMPLayout or bot.AMPRoute
     local leader = bot:GetDanceLeader()
-    if not bot.AMPSolo and (not IsValid(leader) or not leader:GetNWBool('A_AM.ActMod.IsAct',false)) then return end
+    if not bot.AMPLayout and not bot.AMPSolo and (not IsValid(leader) or not leader:GetNWBool('A_AM.ActMod.IsAct',false)) then return end
     if group.revision ~= dancerRevision then
         local ignore = ents.FindByClass(DancePartner.EntityClass)
         ignore[#ignore+1] = bot:GetCreator()
@@ -433,7 +452,22 @@ local function followRoute(bot, now, dt)
         group.revision, group.safe, group.party = dancerRevision, supported, true
     end
     local dest = group.points[group.index]
-    if bot:GetPos():DistToSqr(dest) < 14^2 then
+    local pos = bot:GetPos()
+    if group == bot.AMPLayout and (now > group.expires or pos:DistToSqr(dest)<2^2) then
+        turn(bot,group.yaw,dt)
+        if bot.AMPLook or now > group.expires or math.abs(math.AngleDifference(group.yaw,bot:GetAngles().y))<1 then
+            bot.AMPLayout=nil
+            bot:UpdateFollowing()
+        end
+        return
+    end
+    if not group.probe or pos:DistToSqr(group.probe)>8^2 then
+        group.probe,group.retry = pos,now+1.25
+    elseif now > group.retry then
+        group.retry,bot.Waypoints,bot.NextRoute = now+1.25,nil,nil
+        if not bot.AMPLayout then group.index = group.index % #group.points + 1 end
+    end
+    if not bot.AMPLayout and pos:DistToSqr(dest) < 14^2 then
         group.index = group.index % #group.points + 1
         dest, bot.Waypoints = group.points[group.index], nil
     end
@@ -493,6 +527,14 @@ local function sampleLeader(leader)
     return state.active and state
 end
 
+local function releasePartner(_,b)
+    if not IsValid(b) or not b.AMPHeld then return end
+    b.AMPHeld=nil
+    local phys=b:GetPhysicsObject()
+    if IsValid(phys) then phys:EnableMotion(false) end
+    b:UpdateFollowing()
+end
+
 hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
     if not next(followers) and not next(groups) and not next(parties) then return end
     local now, dt = CurTime(), engine.TickInterval()
@@ -501,13 +543,17 @@ hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
     for bot in pairs(followers) do
         if not IsValid(bot) then
             followers[bot] = nil
-        elseif bot.AMPRoute then
+        elseif bot.AMPHeld then
+            if not IsValid(bot.AMPHeld) then releasePartner(nil,bot) end
+            if bot.MotionLeader then stop(bot) end
+        elseif bot.AMPLayout or bot.AMPRoute then
             followRoute(bot, now, dt)
         else
             local leader = bot:GetDanceLeader()
             local state = sampleLeader(leader)
-            if not state then
+            if not state or not bot:GetFollowDance() then
                 if bot.MotionLeader then stop(bot) end
+                if bot.AMPLook then turn(bot,nil,dt) end
             else
                 if bot.MotionLeader ~= leader then
                     stop(bot)
@@ -533,3 +579,12 @@ hook.Add("Tick", "ActModPlus.DancePartner.Follow", function()
     updateGroups(groups, now, dt)
     updateGroups(parties, now, dt)
 end)
+
+-- Leave ownership and pickup permission to Sandbox. Only suspend motion
+-- after a successful grab, without stopping animation or unbinding the bot.
+hook.Add('OnPhysgunPickup','AMP.Hold',function(p,b)
+    if not IsValid(b) or b:GetClass()~=DancePartner.EntityClass then return end
+    b.AMPHeld,b.AMPLayout=p,nil
+    stop(b)
+end)
+hook.Add('PhysgunDrop','AMP.Hold',releasePartner)

@@ -3,23 +3,6 @@ local mod = A_AM.ActMod
 local S = mod.Studio
 local class = 'sent_dance_partner'
 
-function S.Offset(shape, i, count, gap)
-    local t = 2 * math.pi * (i - 1) / count
-    local r = math.max(1, count / 6) * gap
-    if shape == 'circle' then return Vector(math.cos(t), math.sin(t), 0) * r end
-    if shape == 'heart' then
-        local x = 13 * math.cos(t) - 5 * math.cos(2*t) - 2 * math.cos(3*t) - math.cos(4*t)
-        return Vector(x / 16, math.sin(t)^3, 0) * r
-    end
-    if shape == 'star' then
-        return Vector(math.cos(t), math.sin(t), 0) * r * (i % 2 == 0 and 0.48 or 1)
-    end
-    local width = shape == 'line' and count or math.ceil(math.sqrt(count))
-    local row = math.floor((i - 1) / width)
-    local col = (i - 1) % width - (math.min(width, count - width * row) - 1) / 2
-    return Vector(-row, col + (shape == 'stagger' and row % 2 / 2 or 0), 0) * gap
-end
-
 local function owned(p, b)
     return IsValid(b) and b:GetClass() == class and b:GetCreator() == p
         and (not IsValid(b:GetDanceLeader()) or b:GetDanceLeader() == p)
@@ -40,11 +23,22 @@ local function ground(p, pos, ignore)
         mins=Vector(-14,-14,0), maxs=Vector(14,14,68), mask=MASK_PLAYERSOLID, filter=ignore})
     if floor.Hit and not floor.StartSolid and floor.HitNormal.z > 0.7 then return floor.HitPos end
 end
+local function validModel(model)
+    return isstring(model) and #model <= 180 and model:lower():match('^models/[%w _./%-]+%.mdl$')
+        and not model:find('..',1,true) and util.IsValidModel(model)
+end
+local function appearance(b,p)
+    b:SetModel(p:GetModel())
+    b:SetSkin(p:GetSkin())
+    b:SetColor(p:GetColor())
+    b:SetNWVector('AMPColor',p:GetPlayerColor())
+    for i=0,p:GetNumBodyGroups()-1 do b:SetBodygroup(i,p:GetBodygroup(i)) end
+    b:PrepareGestureLayers()
+end
 local function create(p, pos, model, yaw)
     if not p.CheckLimit or not p:CheckLimit('sents') or hook.Run('PlayerSpawnSENT', p, class) == false then return end
     if model == '' then model = DancePartner.DefaultModel end
-    if not isstring(model) or #model > 180 or not model:lower():match('^models/[%w _./%-]+%.mdl$')
-        or model:find('..',1,true) or not util.IsValidModel(model) then model = p:GetModel() end
+    if not validModel(model) then model = p:GetModel() end
     local b = ents.Create(class)
     if not IsValid(b) then return end
     b:SetCreator(p)
@@ -88,6 +82,68 @@ S.handlers.bots = function(d,p)
     local spawn = mode == 'spawn' or mode == 'restore'
     p.AMPBots = CurTime() + (spawn and 1 or 0.2)
     local bots = troupe(p)
+    if not spawn and istable(d.selection) and next(d.selection) then
+        local selected = {}
+        for _,id in ipairs(d.selection) do if isnumber(id) then selected[id]=true end end
+        for i=#bots,1,-1 do
+            if not selected[bots[i]:EntIndex()] then table.remove(bots,i) end
+        end
+        if #bots == 0 then return p:ChatPrint('Обновите список партнёров') end
+    end
+    if mode=='appearance' or mode=='model' then
+        local model = mode=='appearance' and p:GetModel() or p:GetInfo('dance_partner_model')
+        if not validModel(model) then return p:ChatPrint('Выберите модель в инструменте Dance Partner') end
+        for _,b in ipairs(bots) do
+            if mode=='appearance' then appearance(b,p)
+            else
+                b:SetModel(model)
+                b:SetSkin(0)
+                b:SetColor(color_white)
+                b:SetNWVector('AMPColor',Vector(1,1,1))
+                b:PrepareGestureLayers()
+            end
+        end
+        return
+    end
+    if mode=='look' or mode=='unlook' then
+        local pos = mode=='look' and p:GetEyeTrace().HitPos or nil
+        for _,b in ipairs(bots) do
+            b.AMPLook = pos
+            b:SetNWBool('AMPFacePoint',pos~=nil)
+            if pos then b:SetNWVector('AMPPoint',pos) end
+            b:UpdateFollowing()
+        end
+        return
+    end
+    if mode=='pairs' then
+        if not S.Allowed(p,d.id) then return end
+        local pair = mod.GTabActCoop and mod.GTabActCoop[d.id]
+        local left,right = pair and pair.ani_pl2 or d.id,pair and pair.ani_pl1 or d.id
+        if not S.Allowed(p,left) or not S.Allowed(p,right) then return p:ChatPrint('Эта пара недоступна') end
+        local n,now = 0,CurTime()
+        local ignore = ents.FindByClass(class)
+        ignore[#ignore+1]=p
+        for i=1,#bots-1,2 do
+            local a,b = bots[i],bots[i+1]
+            local angle = Angle(0,a:GetAngles().y,0)
+            local forward = pair and tonumber(pair.Forward) or 0
+            local rightward = pair and tonumber(pair.Right) or 0
+            if forward==0 and rightward==0 then forward=S.Number(d.gap,32,160,52) end
+            local offset = angle:Forward()*forward
+            if rightward~=0 then offset=offset+angle:Right()*rightward end
+            local dest = ground(p,a:GetPos()+offset,ignore)
+            if dest and a:LookupSequence(S.Sequence(left))>=0 and b:LookupSequence(S.Sequence(right))>=0 then
+                a.AMPRoute,b.AMPRoute,a.AMPLayout,b.AMPLayout = nil,nil,nil,nil
+                a.AMPLook,b.AMPLook = nil,nil
+                a:SetNWBool('AMPFacePoint',false) b:SetNWBool('AMPFacePoint',false)
+                a:SetNWFloat('AMPDelay',0) b:SetNWFloat('AMPDelay',0)
+                assign(p,a,left,now) assign(p,b,right,now)
+                b:MoveToLayout(dest,angle.y+(pair and not pair.r180 and 0 or 180))
+                n=n+1
+            end
+        end
+        return p:ChatPrint('ActMod+  Создано пар '..n..' из '..math.floor(#bots/2))
+    end
     if mode == 'save' then return save(p,bots) end
     if mode == 'clear' then p.AMPPoints = nil end
     if mode == 'point' then
@@ -152,7 +208,6 @@ S.handlers.bots = function(d,p)
         local b = not spawn and bots[i] or nil
         local offset = list and Vector(S.Number(spec.x,-1200,1200,0),S.Number(spec.y,-1200,1200,0),S.Number(spec.z,-300,300,0))
             or S.Offset(d.shape,i,n,gap)
-        if not list and d.shape ~= 'circle' and d.shape ~= 'heart' and d.shape ~= 'star' then offset.x = offset.x - gap end
         offset:Rotate(yaw)
         local pos = mode ~= 'style' and ground(p,origin + offset,ignore)
         local angle = yaw.y + S.Number(spec.yaw,-360,360,0)
@@ -164,12 +219,12 @@ S.handlers.bots = function(d,p)
             created[#created+1], ignore[#ignore+1] = b,b
             if not assign(p,b,spec.id,CurTime()) then assign(p,b,nil,CurTime()) end
         elseif pos and b then
-            b:SetPos(pos)
-            b:SetAngles(Angle(0,angle,0))
-            b:UpdateFollowing()
+            b:MoveToLayout(pos,angle)
         end
         if b and (pos or mode == 'style') then
             changed = changed + 1
+            if spawn and d.copy == true and not list then appearance(b,p) end
+            b.AMPRadius = d.radius and S.Number(d.radius,64,480,160) or nil
             b.AMPGap = S.Number(spec.gap,32,160,gap)
             b:SetNWBool('AMPMirror',list and spec.mirror == true or not list and d.mirror == true)
             b:SetNWFloat('AMPDelay',S.Number(spec.delay,0,10,math.min(10,(i-1)*S.Number(d.wave,0,1,0))))

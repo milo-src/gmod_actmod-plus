@@ -115,7 +115,7 @@ ACrConV_cs("actmod_sv_enabled_addef", 1 ,{FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_N
 ACrConV_cs("actmod_sv_enabled_addso", 1 ,{FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY})
 ACrConV_cs("actmod_sv_avs", 1 ,{FCVAR_REPLICATED,FCVAR_ARCHIVE} )
 ACrConV_cs("actmod_sv_soundlevel", 100 ,{FCVAR_REPLICATED,FCVAR_ARCHIVE} ,"min: 5  /  max: 100" ,5,100 )
-ACrConV_cs("actmod_sv_syrhook", 3 ,{FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY} ,"[Reload]: (0): none  | (1): hooks.Call  |  (2): hooks.Add  |  (3): hooks.(Call/Add)" ,0,3 )
+ACrConV_cs("actmod_sv_syrhook", 3 ,{FCVAR_REPLICATED,FCVAR_ARCHIVE,FCVAR_NOTIFY} ,"Reload for compatibility settings. 0 off, 1 activity, 2 targeted hooks, 3 both" ,0,3 )
 ACrConV_cs("actmod_sv_typmovecl", 1 ,{FCVAR_REPLICATED,FCVAR_ARCHIVE} )
 ACrConV_cs("actmod_sv_alowangcl", 1 ,{FCVAR_REPLICATED,FCVAR_ARCHIVE} )
 ACrConV_cs("actmod_sv_alowdsyn", 1 ,{FCVAR_REPLICATED,FCVAR_ARCHIVE} )
@@ -319,6 +319,7 @@ function A_AM.ActMod:GetNwInt(pl,txt)
 end
 
 function A_AM.ActMod:PlayerDisconnect_(ply)
+    if SERVER and self.Studio and self.Studio.Disconnecting and IsValid(ply) then self.Studio.Disconnecting(ply) end
 	if A_AM.ActMod.LuaBas then A_AM.ActMod:A_ActMod_OffActing( ply ) end
 	ply.OffActMod = true
 	ply.ActMod_GestureData = nil

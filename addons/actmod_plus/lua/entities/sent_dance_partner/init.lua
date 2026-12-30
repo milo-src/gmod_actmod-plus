@@ -7,7 +7,7 @@ function ENT:Initialize()
     self:SetModel(DancePartner.DefaultModel)
 
     self:PhysicsInit(SOLID_VPHYSICS)
-    self:SetMoveType(MOVETYPE_NONE)
+    self:SetMoveType(MOVETYPE_VPHYSICS)
     self:SetSolid(SOLID_BBOX)
     self:SetUseType(SIMPLE_USE)
     self:SetCollisionGroup(COLLISION_GROUP_WEAPON)
@@ -56,10 +56,11 @@ function ENT:ApplySettings(ply, model, yaw, follow, navigation, party)
         return false, "not owner"
     end
 
+    self:SetNWEntity("AMPOwner",owner)
     self:SetModel(model)
     self:SetAngles(Angle(0, yaw, 0))
     -- Party steering is server-only. Clients receive the normal navigated pose.
-    self.AMPRoute = nil
+    self.AMPRoute, self.AMPLayout = nil,nil
     self.PartyMode = party == true
     self:SetFollowDance(self.PartyMode or follow == true)
     self:SetUseNavigation(self.PartyMode or navigation == true)

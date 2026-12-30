@@ -8,14 +8,6 @@ end
 function S.Allowed(p, id)
     if GetConVarNumber('actmod_sv_enabled') == 0 or not S.ID(id) or not mod.GTabActO or not mod.GTabActO[id] or not p:Alive() or p:GetObserverMode() ~= 0 then return false end
     if mod:IsDanceBlacklisted(id) or mod:IsDanceBlacklisted(id .. '.png') then return false end
-    if GetConVarNumber('actmod_sv_avs') > 0 and p.GetTable_Avs then
-        for key, reward in pairs(mod.ActLck or {}) do
-            if mod:ReString(reward.T1) == id or (reward.C1 and mod:ReString(reward.C1) == id) then
-                local item = p.GetTable_Avs[key]
-                if item and item.ok ~= 'Done' then return false end
-            end
-        end
-    end
     return true
 end
 
@@ -72,3 +64,30 @@ H.control = function(d, p)
 end
 hook.Add('ActMod_RunStopAct', 'AMP.ManualStop', function(p) p.AMPManual = nil end)
 hook.Add('ActMod_sv_StartAniAct', 'AMP.ManualStart', function(p) p.AMPManual = nil end)
+
+
+-- Keep only a short-lived timeline for reconnects on this map.
+local recent = {}
+function S.Disconnecting(p)
+    local state = p.ActModClock
+    if not state or state.manual or p:IsBot() or not p:Alive() or not (state.loop or state.period>0) then return end
+    local id = state.token:match('^([^|]+)')
+    local uid=p:SteamID64()
+    if not uid or uid=='0' or not S.ID(id) or mod.GTabActCoop and mod.GTabActCoop[id] then return end
+    local saved={id=id,state=state,expires=CurTime()+45}
+    recent[uid]=saved
+    timer.Simple(46,function() if recent[uid]==saved then recent[uid]=nil end end)
+end
+hook.Add('PlayerSpawn','AMP.Reconnect',function(p)
+    local uid=p:SteamID64()
+    local saved=recent[uid]
+    if not saved then return end
+    recent[uid]=nil
+    timer.Simple(1,function()
+        if not IsValid(p) or p:SteamID64()~=uid or saved.expires<=CurTime() or p:A_ActMod_GetIsAct()
+            or p:InVehicle() or not S.Allowed(p,saved.id) or p:LookupSequence(saved.state.name)<0 then return end
+        p.AMPResume=saved
+        play(p,saved.id)
+        timer.Simple(2,function() if IsValid(p) and p.AMPResume==saved then p.AMPResume=nil end end)
+    end)
+end)

@@ -6,25 +6,50 @@ local options = S.options
 function S.Bone(ent, name)
     local side, part = name:match('Bip01_([LR])_(%w+)')
     if not side then return end
-    local long = (side == 'L' and 'Left' or 'Right') .. part
+    local prefix = side == 'L' and 'Left' or 'Right'
+    local long = prefix .. part
     return ent:LookupBone('mixamorig:' .. long) or ent:LookupBone('mixamorig_' .. long)
         or ent:LookupBone(long) or ent:LookupBone(part .. '.' .. side) or ent:LookupBone('Bip01 ' .. side .. ' ' .. part)
+        or ent:LookupBone(part:lower() .. '.' .. side) or ent:LookupBone('J_Bip_' .. side .. '_' .. part)
+        or ent:LookupBone('bip_'..part:lower()..'_'..side:lower())
 end
 function S.Grip(ent,bone)
     if not options.grip or not bone then return 1 end
     local len = ent:BoneLength(bone)
-    return len and len > 0 and math.Clamp(len/11,0.8,1.25) or 1
+    if len and len>0 then return math.Clamp(len/11,.75,1.35) end
+    local forearm=ent:GetBoneParent(bone)
+    if forearm and forearm>=0 then
+        local span=ent:BoneLength(forearm)
+        if span and span>0 then return math.Clamp(span/12,.75,1.35) end
+    end
+    return 1
+end
+
+-- Conservative torso clearance for hand props only. Do not move
+-- world props or items whose poses are controlled by an animation rig.
+function S.Clearance(ent,pos)
+    if not options.grip then return pos end
+    local center=ent:WorldSpaceCenter()
+    local height=ent:OBBMaxs().z-ent:OBBMins().z
+    if math.abs(pos.z-center.z)>height*.28 then return pos end
+    local delta=pos-center
+    delta.z=0
+    local distance=delta:Length()
+    local radius=math.Clamp(height*.125,4,16)
+    if distance>=radius or distance<.001 then return pos end
+    return pos+delta*(math.min(4,radius-distance)/distance)
 end
 
 -- Cache bone indices per model. Never rebuild a skeleton in its own callback.
 local function rig(ent)
-    local bones = {model=ent:GetModel(), feet={}, accessories={}, previous={}, indices={}}
+    local bones = {model=ent:GetModel(), feet={}, heads={}, planted={}, accessories={}, previous={}, indices={}}
     for i=0,ent:GetBoneCount()-1 do
         local name = string.lower(ent:GetBoneName(i) or '')
         if name ~= '__invalidbone__' then
             local foot = name:find('foot',1,true) or name:find('toe',1,true)
             local cloth = name:find('hair',1,true) or name:find('skirt',1,true) or name:find('coat',1,true)
             if foot then bones.feet[i] = true end
+            if name:find('head',1,true) or name:find('neck',1,true) then bones.heads[i]=true end
             if cloth then bones.accessories[i] = true end
             if foot or cloth or name:find('bip01',1,true) or name:find('mixamorig',1,true) then
                 bones.indices[#bones.indices+1] = i
@@ -37,7 +62,7 @@ local function adjust(ent)
     local b = ent.AMPRig
     if not b or b.model ~= ent:GetModel() then return end
     local now,origin = CurTime(),ent:GetPos()
-    local blend = b.from and math.min((now-b.start)/0.16,1) or 1
+    local blend = b.from and math.Clamp((now-b.start)/(b.exiting and .23 or .16),0,1) or 1
     if blend >= 1 then b.from = nil end
     for _, i in ipairs(b.indices) do
         -- Without blending only the enabled corrections need bone matrices.
@@ -49,16 +74,29 @@ local function adjust(ent)
             local changed
             if b.from and b.from[i] then
                 pos = LerpVector(blend,origin+b.from[i].pos,pos)
-                ang = LerpAngle(blend,b.from[i].ang,ang)
+                local amount = blend
+                if b.exiting and b.heads[i] then amount=blend*blend*(3-2*blend) end
+                ang = LerpAngle(amount,b.from[i].ang,ang)
                 changed = true
             end
-            if options.feet and b.feet[i] and pos.z-origin.z < 10 then
+            if options.feet and b.feet[i] and not b.exiting and pos.z-origin.z < 10 then
                 local hit = util.TraceLine({start=pos+vector_up*9,endpos=pos-vector_up*16,mask=MASK_SOLID_BRUSHONLY})
                 if hit.Hit and hit.HitNormal.z > 0.6 then
                     pos.z = pos.z + math.Clamp(hit.HitPos.z-origin.z,-3,4)
+                    if options.plant then
+                        local floor = hit.HitPos.z
+                        pos.z=math.max(floor+.35,pos.z)
+                        local pin=b.planted[i]
+                        if pos.z-floor>6 then b.planted[i]=nil
+                        elseif not pin or pos:DistToSqr(pin)>3^2 then
+                            b.planted[i]=Vector(pos.x,pos.y,pos.z)
+                        else
+                            pos.x,pos.y=pin.x,pin.y
+                        end
+                    end
                     changed = true
-                end
-            end
+                else b.planted[i]=nil end
+            elseif b.feet[i] then b.planted[i]=nil end
             if options.cloth and b.accessories[i] and b.sway then
                 pos = pos + b.sway
                 changed = true
@@ -101,8 +139,10 @@ function S.Pose(ent)
     if b.frame == FrameNumber() then return end
     b.frame = FrameNumber()
     local seq = ent:GetSequence()
+    if b.exiting then b.exiting=nil end
     if options.blend and b.seq and b.seq ~= seq then
         b.from,b.previous,b.start = b.previous,{},CurTime()
+        b.planted={}
     end
     b.seq = seq
     if options.cloth then
@@ -114,10 +154,22 @@ function S.Pose(ent)
         b.velocity,b.pos = velocity,pos
     end
 end
+function S.FinishPose(ent)
+    local b=ent.AMPRig
+    if not b or not options.blend or not next(b.previous) or b.model~=ent:GetModel()
+        or ent:IsPlayer() and not ent:Alive() then return S.ClearPose(ent) end
+    if not b.exiting then
+        b.from,b.previous,b.start,b.exiting=b.previous,{},CurTime(),true
+        b.sway=nil
+        timer.Simple(.25,function()
+            if IsValid(ent) and ent.AMPRig==b and b.exiting and CurTime()-b.start>=.23 then S.ClearPose(ent) end
+        end)
+    elseif CurTime()-b.start>.24 then S.ClearPose(ent) end
+end
 hook.Add('PrePlayerDraw','AMP.Pose',function(p)
-    if p.ActModClock then S.Pose(p) elseif p.AMPRig then S.ClearPose(p) end
+    if p.ActModClock and p:Alive() then S.Pose(p) elseif p.AMPRig then S.FinishPose(p) end
 end)
-hook.Add('ActMod_RunStopAct_b','AMP.Pose', S.ClearPose)
+hook.Add('ActMod_RunStopAct_b','AMP.Pose', S.FinishPose)
 
 -- Partners using the same player pose share flex reads for this frame.
 -- Different partner models can request different subsets of flex IDs.
@@ -134,6 +186,7 @@ local function flexWeight(p,pose,j)
 end
 
 local function face(bot,p,pose)
+    if bot:GetNWBool('AMPFacePoint',false) then bot:SetEyeTarget(bot:GetNWVector('AMPPoint')) end
     if not options.face or options.low or bot:GetPos():DistToSqr(EyePos()) > 550^2 then
         if bot.AMPFace then S.ClearPose(bot) end
         return
@@ -158,7 +211,9 @@ local function face(bot,p,pose)
         if i == f.blink then weight = math.max(weight,1-math.abs(phase-0.09)/0.09) end
         bot:SetFlexWeight(i,weight)
     end
-    bot:SetEyeTarget(bot:WorldSpaceCenter()+vector_up*24+bot:GetForward()*100+bot:GetRight()*(math.sin(CurTime())*8))
+    if not bot:GetNWBool('AMPFacePoint',false) then
+        bot:SetEyeTarget(bot:WorldSpaceCenter()+vector_up*24+bot:GetForward()*100+bot:GetRight()*(math.sin(CurTime())*8))
+    end
 end
 
 function S.Partner(bot,leader,pose,rendering)
@@ -192,7 +247,7 @@ function S.Partner(bot,leader,pose,rendering)
             bot:SetCycle(mod.DanceClock.Phase(pose.clock,CurTime()-lag))
         end
         if rendering ~= false then face(bot,leader,pose) end
-    elseif bot.AMPFace or bot.AMPRig then S.ClearPose(bot) end
+    elseif bot.AMPFace or bot.AMPRig then S.FinishPose(bot) end
 end
 
 local reflection = Matrix()

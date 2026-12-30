@@ -357,7 +357,7 @@ function A_AM.ActMod:ListGInfoAct(IDName)
 	LAboit.aanu.Paint = function( ste, w, h )
 		if LAboit.li.INIP or LocalPlayer().ActMod_cl_MisDragging then
 			if LAboit.modelmenu and IsValid(LAboit.modelmenu) and LAboit.modelmenu:GetEntity() then
-				LAboit.tkkl = math.min(LAboit.tkkl + RealFrameTime() * 500,LAboit.tkklMax)
+				LAboit.tkkl = LAboit.tkklMax
 				if LAboit.tkkl >= LAboit.tkklMax and not LAboit.t22 then LAboit.t22 = true
 					LAboit.modelmenu:SetVisible(true) LAboit.modelmenu:ChangePage()
 				end
@@ -388,35 +388,24 @@ function A_AM.ActMod:ListGInfoAct(IDName)
 				aModelmenu.Panelbase = LAboit
 				aModelmenu.Dled = LAboit.Dled
 				aModelmenu.OnRemove = function(self)
-					if IsValid(self.Entity) then self.Entity:Remove() end
+					if IsValid(self.Entity) then A_AM.ActMod:RemoveCrMdl(self.Entity,"*") self.Entity:Remove() end
 					if IsValid(self.EntityT) then self.EntityT:Remove() end
 					if IsValid(aModelmenu.aanu) then aModelmenu.aanu:Remove() end
 					hook.Remove("Think", aModelmenu.LIndex)
 					LocalPlayer().ActMod_cl_MisDragging = nil
 				end
 				LAboit.modelmenu = aModelmenu
-				aModelmenu:SetVisible(false)
-				function aModelmenu:ChangePage(ActAnime)
-					if not isstring(shv) or shv == "" then return end
-					local ent = aModelmenu:GetEntity()
-					if ( !IsValid( ent ) ) then return end
-					ent:ResetSequence("idle_all_02")
-					ent:SetCycle(0)
-					ent:SetPlaybackRate(0)
-					ent.GLast = LAboit
-					local bx, by = LAboit:LocalToScreen( 0, 0 )
-					local zw, zh = LAboit:GetSize()
-					ent.pbase = {bx, by}
-					ent.zbase = {zw, zh}
-					ent.Panelbase = LAboit
-					timer.Create("AA_irunAnm",0.4,1,function() if IsValid( ent ) then
-						local RDW_Snd
-						local TTbl = A_AM.ActMod:A_ActMod_GetActString(IDName)
-						local GAO = istable(A_AM.ActMod.GTabActO) and A_AM.ActMod.GTabActO[TTbl.txt]
-						if istable(GAO) and istable(GAO.SndsC_) and isnumber(GAO.SndsC_.n) and GAO.SndsC_.n > 1 then RDW_Snd = math.random(GAO.SndsC_.n) end
-						A_AM.ActMod:StartAniAct(ent,{TTbl.txt,RDW_Snd},nil,{"",1,1,2},TTbl.tBl)
-					end end)
-				end
+                aModelmenu.zEnd = 2500
+                function aModelmenu:ChangePage()
+                    if not isstring(shv) or shv == '' then return end
+                    local ent = self:GetEntity()
+                    if not IsValid(ent) then return end
+                    ent.GLast = LAboit
+                    local data = A_AM.ActMod:A_ActMod_GetActString(IDName)
+                    if data and data.txt then A_AM.ActMod.Studio.Preview(self,data.txt,true) end
+                end
+                LAboit.tkkl, LAboit.t22 = LAboit.tkklMax, true
+                aModelmenu:ChangePage()
 			end
 		elseif not LAboit.li.INIP and not LocalPlayer().ActMod_cl_MisDragging then
 			if LAboit.t22 then LAboit.t22 = false LAboit.noR = nil LAboit.tkkl = 0
@@ -1584,34 +1573,10 @@ local function GetReadyFUse(ply)
 end
 
 
--- Index the static reward names only. Progress can change while the menu is open.
-local indexedRewards, rewardKeys
-local function IndexRewards(rewards)
-    indexedRewards, rewardKeys = rewards, {}
-    local function add(name, key)
-        local id = ReString(name)
-        local keys = rewardKeys[id] or {}
-        keys[#keys + 1] = key
-        rewardKeys[id] = keys
-    end
-    for key, reward in pairs(rewards) do
-        add(reward.T1, key)
-        if reward.C1 then add(reward.C1, key) end
-    end
-end
-
+-- ActMod+ achievements record progress without gating animations.
 function A_AM.ActMod:LokTabData(pl, tbl, str, hlp)
+    if tbl == self.ActLck then return false end
     if pl.GetTable_Avs and tbl then
-        if tbl == self.ActLck and not hlp then
-            if indexedRewards ~= tbl then IndexRewards(tbl) end
-            local keys = rewardKeys[str]
-            if not keys then return false end
-            for _, key in ipairs(keys) do
-                local achievement = pl.GetTable_Avs[key]
-                if achievement and achievement.ok ~= "Done" then return true end
-            end
-            return false
-        end
         for k, v in pairs(tbl) do
             if (ReString(v["T1"]) == str or v["C1"] and ReString(v["C1"]) == str ) and pl.GetTable_Avs[k] and pl.GetTable_Avs[k]["ok"] ~= "Done" then
                 if hlp then print("Search_" .. k .. "->", v, pl.GetTable_Avs[k]["ok"]) end

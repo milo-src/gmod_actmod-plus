@@ -131,23 +131,36 @@ local function aSBodygroup( ent,atb )
 	end
 end
 
-local function CMl(pl, definition, slot)
+local function CMl(pl, definition, slot, restore)
 	if not istable(definition) or not next(definition) then return end
 	local key, params = 'AAct_mdl' .. slot, 'AAct_Tmdl' .. slot
 	if IsValid(pl[key]) then return end
 	pl[key], pl[params] = nil, nil
 
 	local model = ClientsideModel(definition.mdl, RENDERGROUP_OTHER)
-	if not IsValid(model) then return end
+	if not IsValid(model) then
+		-- A known working asset can be temporarily unavailable after a full update.
+		if restore then pl[params]=definition end
+		return
+	end
 	model:SetNoDraw(true)
 	local data = table.Copy(definition)
-	if data.NAtosize then data.size = data.size * A_AM.ActMod:HMX(pl)[3] * 0.0165 end
+	if data.NAtosize and not restore then data.size = data.size * A_AM.ActMod:HMX(pl)[3] * 0.0165 end
 	if data.Mat then model:SetMaterial(data.Mat) end
 	if data.Skin then model:SetSkin(data.Skin) end
 	if data.BGrp then aSBodygroup(model, data.BGrp) end
 	pl[key], pl[params] = model, data
 end
 
+-- Explicit removals clear the definition. Only recover lost client models.
+function A_AM.ActMod:RepairProps(pl)
+    if not pl.actmodstr or (pl.AMPNextRepair or 0)>CurTime() then return end
+    pl.AMPNextRepair=CurTime()+.45
+    for i=1,4 do
+        local spec=pl['AAct_Tmdl'..i]
+        if spec and spec.mdl and not IsValid(pl['AAct_mdl'..i]) then CMl(pl,spec,i,true) end
+    end
+end
 function A_AM.ActMod:AddCrMdl( pl,str,Tmd1,Tmd2,Tmd3,Tmd4 )
 	if pl and IsValid(pl) then
 		pl.actmodstr = str
@@ -256,9 +269,10 @@ local function LLSond(pl,A_So,A_n,GtXt,tS,center)
 				if A_n and A_So["Sond_Lc"]["TimeEnd"] and A_So["Sond_Lc"]["TimeEnd"] > 0 and A_So["Sond_Lc"]["TimeEnd"] < gCurTim then
 					A_AM.ActMod:C_StopSond(pl,A_n)
 				else
-					if (pl.actmod_tChangeVP or 0) < gCurTim or pl.actmod_tChangetS and pl.actmod_tChangetS ~= tS then
-						pl.actmod_tChangeVP = gCurTim + 0.2
-						pl.actmod_tChangetS = tS
+					local slot = A_So["Sond_Lc"]
+                    if (slot.nextVolume or 0) < gCurTim or slot.pitch ~= tS then
+                        slot.nextVolume = gCurTim + 0.2
+                        slot.pitch = tS
 						local kSond = A_So["Sond_Lc"]["_1"]
 						if A_So["Sond_Lc"]["Volume"] then
 							if kSond then
@@ -268,7 +282,14 @@ local function LLSond(pl,A_So,A_n,GtXt,tS,center)
 								else
 									cSond = math.Remap( math.min(GetConVarNumber("actmod_cl_soundlevelother"),GetConVarNumber("actmod_sv_soundlevel")), 0, 100, 0, 1 )
 								end
-								kSond:PlayEx(math.min(volume,cSond) * (A_AM.ActMod.Studio and A_AM.ActMod.Studio.Gain and A_AM.ActMod.Studio.Gain(pl) or 1),tS)
+								local studio = A_AM.ActMod.Studio
+								local gain = math.min(volume,cSond) * (studio and studio.Gain and studio.Gain(pl,A_n) or 1)
+								if kSond.ChangeVolume then
+									kSond:ChangeVolume(gain,.06)
+									kSond:ChangePitch(tS)
+								else
+									kSond:PlayEx(gain,tS)
+								end
 							end
 						else
 							if kSond then kSond:ChangePitch(tS) end
@@ -436,6 +457,17 @@ function A_AM.ActMod:aLLPly(ply)
 				LLSond(pl, pl.AAct_S3, "3", dir, pitch, center)
 			end
 
+            if clock and state.model~=clock.model then
+                if state.model and state.modelDance==start then
+                    self:RemoveCrMdl(pl,'*')
+                    if pl:A_ActModEffects() and GetConVarNumber('actmod_sv_enabled_addef')==1 then
+                        self:AA_AddModel(pl,self.Studio.Dance(pl),true)
+                    end
+                end
+                state.model=clock.model
+            end
+            state.modelDance=start
+            if pl.actmodstr then self:RepairProps(pl) end
 			A_AM.ActMod:aDrwnMDLs( pl )
 		else
 			if pl.ActModClock then self.DanceClock.Clear(pl) end
@@ -1289,7 +1321,7 @@ local function A_aSond(pl,SSond,SettoG,aLevel,onSnd,LSo,afs,native)
 					LtS = math.Remap( math.Clamp(math.min(aLevel,math.min(GetConVarNumber("actmod_cl_soundlevelother"),GetConVarNumber("actmod_sv_soundlevel"))),5,100), 0, 100, 0, 1 )
 				end
 				LtM = LtS
-				soundid:PlayEx(LtS * (pl:IsPlayer() and studio and studio.Gain and studio.Gain(pl) or 1),math.Clamp(100 * A_AM.ActMod:GetFinalTimeScale(), 0, 255))
+				soundid:PlayEx(LtS * (pl:IsPlayer() and studio and studio.Gain and studio.Gain(pl,SettoG) or 1),math.Clamp(100 * A_AM.ActMod:GetFinalTimeScale(), 0, 255))
 			else
 				soundid:Stop()
 				soundid = nil

@@ -15,6 +15,10 @@ function Clock.Phase(state, now)
         cycle = state.offset
     end
     cycle = cycle + elapsed * state.rate / state.duration
+    if state.correction then
+        local remaining = (state.untilTime-now)/.22
+        if remaining > 0 then cycle=cycle+state.correction*math.min(remaining,1) end
+    end
     if state.loop then return cycle % 1 end
     return math.Clamp(cycle, 0, 1)
 end
@@ -116,6 +120,14 @@ if SERVER then
         if not source and not same then
             source = Clock.Shared(ply, id, name, rate)
         end
+        local resume = ply.AMPResume
+        if resume then
+            if not source and resume.id==id and resume.expires>now and resume.state.name==name
+                and resume.state.rate==rate and math.abs(resume.state.duration-duration)<.001 then
+                source=resume.state
+            end
+            ply.AMPResume=nil
+        end
         local nextState = pending or {
             at = now, cycle = same and Clock.Phase(state, now) or (state and 0 or ply:GetCycle()),
             restart = same and state.restart or 0, period = same and state.period or 0,
@@ -158,8 +170,15 @@ else
         local raw = ply:GetNW2String(key, "")
         local state = ply.ActModClock
         if state and state.raw == raw and state.start == start and state.model == ply:GetModel() then
+            state.missing=nil
             return state
         end
+        -- Keep the previous sample through a short gap in NW2 replication.
+        if raw=='' and state and state.start==start and state.model==ply:GetModel() then
+            state.missing=state.missing or CurTime()
+            if CurTime()-state.missing<.6 then return state end
+        end
+        local prior=state
         ply.ActModClock = nil
         if raw == "" or start == "" then return end
         local token = raw:match("^([^|]+|[^|]+|)")
@@ -176,6 +195,16 @@ else
         }
         if not state.at or not state.cycle or not state.rate or not state.duration or state.duration <= 0
             or not state.restart or not state.period or not state.offset then return end
+        if prior and prior.start==start and not prior.manual and not state.manual and prior.name==state.name
+            and prior.model==state.model and prior.rate==state.rate then
+            local now=CurTime()
+            local difference=Clock.Phase(prior,now)-Clock.Phase(state,now)
+            if state.loop then difference=(difference+.5)%1-.5 end
+            local drift=math.abs(difference)*state.duration
+            if drift>.008 and drift<.1 then
+                state.correction,state.untilTime=difference,now+.22
+            end
+        end
         ply.ActModClock = state
         return state
     end

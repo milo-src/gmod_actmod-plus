@@ -21,6 +21,11 @@ local function button(parent,title,fn)
     local b = add('DButton',parent)
     b:SetText(title)
     b.DoClick = fn
+    b:SetTextColor(color_white)
+    b.Paint = function(self,w,h)
+        draw.RoundedBox(5,0,0,w,h,self:IsDown() and Color(15,102,108) or self:IsHovered() and Color(38,121,132) or Color(57,73,87))
+        if self:IsHovered() then draw.RoundedBox(2,0,3,3,h-6,Color(106,230,212)) end
+    end
     return b
 end
 local function check(parent,title,key)
@@ -74,28 +79,28 @@ local function actions(parent)
     button(parent,'Остановиться',function() S.Send('stop') end)
 end
 local function library(page)
+    if not o.folders[folder] then folder='Избранное' end
     local side = vgui.Create('DScrollPanel',page)
     side:Dock(RIGHT)
     side:SetWide(280)
     local preview = add('DModelPanel',side,200)
-    preview:SetModel(LocalPlayer():GetModel())
-    preview:SetLookAt(Vector(0,0,38))
-    preview:SetCamPos(Vector(105,0,42))
-    preview:SetFOV(45)
-    preview.LayoutEntity = function(_,ent)
-        if not selected or not IsValid(ent) then return end
-        local model = ent:GetModel()
-        local clip = ent.ActModPreview
-        if not clip or clip.model ~= model or clip.name ~= selected.seq then
-            local seq = ent:LookupSequence(selected.seq)
-            if seq < 0 then return end
-            clip = {seq=seq, model=model, name=selected.seq}
-            ent.ActModPreview = clip
-        end
-        if ent:GetSequence() ~= clip.seq then ent:ResetSequence(clip.seq) end
-        local duration = clip.duration or ent:SequenceDuration(clip.seq)
-        if duration > 0 then clip.duration = duration end
-        ent:SetCycle((RealTime()/math.max(0.01,duration))%1)
+    local rotation = 0
+    preview.OnMousePressed = function(self,key)
+        if key == MOUSE_LEFT then self.drag=gui.MouseX() self:MouseCapture(true) end
+    end
+    preview.OnMouseReleased = function(self) self.drag=nil self:MouseCapture(false) end
+    preview.OnCursorMoved = function(self)
+        if not self.drag or not IsValid(self:GetEntity()) then return end
+        local x = gui.MouseX()
+        rotation,self.drag = rotation+(x-self.drag)*.7,x
+        self:GetEntity():SetAngles(Angle(0,rotation,0))
+    end
+    preview.OnMouseWheeled = function(self,delta)
+        local pos = self:GetCamPos()
+        self.AMPZoom = math.Clamp((self.AMPZoom or 1.65)-delta*.12,.7,3)
+        pos.x = LocalPlayer():OBBMaxs().z*self.AMPZoom
+        self:SetCamPos(pos)
+        return true
     end
     local title = add('DPanel',side,36)
     title.Paint = function() end
@@ -104,14 +109,18 @@ local function library(page)
     icon:SetWide(36)
     local caption = section(title,'Выберите танец')
     caption:Dock(FILL)
-    local function selectRow(row)
-        selected = row
+    local function show(row)
+        if not row or preview.AMPClip and preview.AMPClip.id==row.id then return end
+        local valid = S.Preview(preview,row.id)
+        preview:SetVisible(valid)
+        if valid then preview:GetEntity():SetAngles(Angle(0,rotation,0)) end
         caption:SetText(row.name)
         caption:SetTooltip(row.id)
         icon:SetImage(row.icon or 'icon16/music.png','icon16/music.png')
         if not row.ok then caption:SetText('Нет анимации у этой модели') end
     end
-    if selected then selectRow(selected) end
+    local function selectRow(row) selected=row show(row) end
+    if selected then show(selected) end
     actions(side)
     local q = add('DTextEntry',page,32)
     q:SetPlaceholderText('Поиск на русском или английском')
@@ -124,6 +133,7 @@ local function library(page)
     list:AddColumn('Танец')
     list:AddColumn('Набор'):SetFixedWidth(100)
     list:AddColumn('Модель'):SetFixedWidth(65)
+    list:AddColumn('Сек.'):SetFixedWidth(52)
     local catalog,byID,packs = S.Catalog(),{},{}
     for _,row in ipairs(catalog) do byID[row.id]=row packs[row.pack]=true end
     local controls = add('DPanel',page,25)
@@ -136,31 +146,58 @@ local function library(page)
     info:Dock(FILL)
     info:SetContentAlignment(5)
     info:SetTextColor(color_black)
-    local category,offset = 'all',0
+    if o.folder and o.folders[o.folder] then folder=o.folder end
+    local category,offset = o.filter or 'all',0
+    if category:sub(1,5)=='pack_' and not packs[category:sub(6)] then category='all' end
+    local initial = true
+    if o.query then q:SetValue(o.query) end
     local matches, lastQuery
     local function fill(keep)
         if not IsValid(list) then return end
         local query = S.Lower(string.Trim(q:GetValue()))
         if not keep or lastQuery ~= query then
-            matches, lastQuery, offset = {}, query, 0
+            matches, lastQuery, offset = {}, query, initial and (o.offset or 0) or 0
             local function append(row)
                 if row and S.Matches(row,query) then matches[#matches+1] = row end
             end
             if category == 'recent' then
-                for _,id in ipairs(o.recent) do append(byID[id]) end
+                for _,id in ipairs(o.recent) do if not o.hidden[id] then append(byID[id]) end end
             else
                 for _,row in ipairs(catalog) do
-                    if category == 'all' or category == 'favorites' and o.folders[folder][row.id]
-                        or category == 'pack_'..row.pack then append(row) end
+                    local hidden = o.hidden[row.id]
+                    if category == 'hidden' and hidden or not hidden and (category == 'all'
+                        or category == 'favorites' and o.folders[folder][row.id]
+                        or category == 'sound' and mod.HaseTablSounds and mod.HaseTablSounds[row.id]
+                        or category == 'props' and row.props or category == 'walk' and row.moving
+                        or category == 'pack_'..row.pack) then append(row) end
                 end
             end
         end
         list:Clear()
         local count = #matches
+        if offset >= count then offset = 0 end
+        o.filter, o.query, o.offset = category, query, offset
+        if not initial then o.scroll.list=0 S.Save() end
+        initial=false
         for i = offset + 1, math.min(count,offset+48) do
             local row = matches[i]
-            local line = list:AddLine(row.name,row.pack,row.ok and 'Да' or 'Нет')
+            local line = list:AddLine(row.name,row.pack,row.ok and 'Да' or 'Нет',row.duration and string.format('%.1f',row.duration) or '?')
             line.item = row
+            line.OnCursorEntered = function() preview.hoverRow=row show(row) end
+            line.OnCursorExited = function()
+                if preview.hoverRow==row then preview.hoverRow=nil end
+                timer.Simple(0,function()
+                    if IsValid(preview) and not preview.hoverRow and selected and selected~=row then show(selected) end
+                end)
+            end
+            line.ampContext = function()
+                local m=DermaMenu()
+                m:AddOption(o.hidden[row.id] and 'Вернуть в каталог' or 'Скрыть из каталога',function()
+                    o.hidden[row.id] = not o.hidden[row.id] or nil
+                    fill()
+                end)
+                m:Open()
+            end
             line:SetTooltip(row.id)
         end
         info:SetText(string.format('%d из %d',math.min(count,offset+48),count))
@@ -169,18 +206,31 @@ local function library(page)
     end
     back.DoClick = function() offset=math.max(0,offset-48) fill(true) end
     forward.DoClick = function() offset=offset+48 fill(true) end
-    filter:AddChoice('Все танцы','all',true)
-    filter:AddChoice('Недавние','recent')
-    filter:AddChoice('Текущая папка','favorites')
-    for pack in SortedPairs(packs) do filter:AddChoice(pack,'pack_'..pack) end
+    local function choice(name,id) filter:AddChoice(name,id,id==category) end
+    choice('Все танцы','all')
+    choice('Недавние','recent')
+    choice('Текущая папка','favorites')
+    choice('С музыкой','sound')
+    choice('С предметами','props')
+    choice('С перемещением','walk')
+    choice('Скрытые','hidden')
+    for pack in SortedPairs(packs) do choice(pack,'pack_'..pack) end
     filter.OnSelect = function(_,_,_,v) category=v fill() end
     q.OnChange = function() timer.Create('AMP.Search',0.15,1,fill) end
+    list.OnRowRightClick = function(_,_,line) if line.ampContext then line.ampContext() end end
     list.OnRowSelected = function(_,_,line) selectRow(line.item) end
     list.DoDoubleClick = function(_,_,line) S.Play(line.item.id) end
     fill()
+    if list.VBar then
+        timer.Simple(0,function() if IsValid(list) then list.VBar:SetScroll(o.scroll.list or 0) end end)
+        list.OnRemove = function(self)
+            if IsValid(self.VBar) then o.scroll.list=self.VBar:GetScroll() S.Save() end
+        end
+    end
     local folders
     local function switch(name)
         folder = name
+        o.folder = name
         folders:SetText('Папка  /  '..folder)
         category = 'favorites'
         filter:SetValue('Текущая папка')
@@ -205,13 +255,42 @@ local function library(page)
         local id = pick()
         if id then prompt('Своя подпись',function(name) o.aliases[id]=name fill() end) end
     end)
+    section(side,'Колесо ActMod+   /   Перетащите для обмена')
+    local grid = add('DIconLayout',side,168)
+    grid:SetSpaceX(3)
+    grid:SetSpaceY(3)
+    local slots = {}
+    local function refreshSlots()
+        for i,b in ipairs(slots) do
+            local id = S.Wheel()[i]
+            b:SetText(i .. '  ' .. (id and utf8.sub(S.Name(id),1,12) or 'Пусто'))
+        end
+    end
+    combo(side,{{1,'Страница 1'},{2,'Страница 2'},{3,'Страница 3'},{4,'Страница 4'},{5,'Страница 5'}},o.page or 1,function(page)
+        o.page=page refreshSlots() S.Save()
+    end)
+    for i=1,8 do
+        local b = grid:Add('DButton')
+        slots[i],b.index = b,i
+        b:SetSize(118,34)
+        b:Droppable('AMP.Wheel')
+        b:Receiver('AMP.Wheel',function(_,panels,dropped)
+            if not dropped then return end
+            local j,slotsPage = panels[1].index,S.Wheel()
+            slotsPage[i],slotsPage[j] = slotsPage[j],slotsPage[i]
+            refreshSlots() S.Save()
+        end)
+        b.DoRightClick = function() S.Wheel()[i]=nil refreshSlots() S.Save() end
+        b.DoClick = function() if selected then S.Wheel()[i]=selected.id refreshSlots() S.Save() end end
+    end
+    refreshSlots()
     button(side,'Назначить на колесо ActMod+',function()
         local id = pick()
         if not id then return end
         local m = DermaMenu()
         for i=1,8 do
-            local prev = o.wheel[i]
-            m:AddOption(i .. '  /  ' .. (prev and S.Name(prev) or 'Пусто'),function() o.wheel[i]=id S.Save() end)
+            local prev = S.Wheel()[i]
+            m:AddOption(i .. '  /  ' .. (prev and S.Name(prev) or 'Пусто'),function() S.Wheel()[i]=id refreshSlots() S.Save() end)
         end
         m:Open()
     end)
@@ -258,6 +337,13 @@ local function playback(panel)
     end
     section(panel,'Звук и танцы игроков')
     check(panel,'Показывать название танца над игроком','names')
+    check(panel,'Повторять танец игрока под прицелом по E','useJoin')
+    slider(panel,'Музыка, %','musicVolume',0,100,100)
+    slider(panel,'Звуковые эффекты, %','effectsVolume',0,100,100)
+    check(panel,'Плавно гасить музыку при остановке','fade')
+    check(panel,'Сглаживать изменения громкости','smoothVolume')
+    check(panel,'Приглушать музыку за стенами','walls')
+    check(panel,'Объёмный звук других игроков со следующего танца','spatial')
     check(panel,'Использовать обычный звук ActMod со следующего танца','native')
     local target = LocalPlayer()
     local values = {}
@@ -281,25 +367,60 @@ local function playback(panel)
     end)
 end
 
-local shapes = {{'circle','Круг'},{'rows','Ряды'},{'stagger','Шахматный порядок'},{'line','Линия'},{'heart','Сердце'},{'star','Звезда'}}
+local shapes = {{'circle','Круг'},{'rows','Ряды'},{'stagger','Шахматный порядок'},{'line','Линия'},{'heart','Сердце'},{'star','Звезда'},{'spiral','Спираль'},{'arc','Полукруг'}}
 local function partners(panel)
+    local selection = {}
     local function send(mode,list)
+        local ids = {}
+        for b in pairs(selection) do if IsValid(b) then ids[#ids+1]=b:EntIndex() end end
+        if next(selection) and #ids==0 then return chat.AddText('ActMod+  Обновите список партнёров') end
         S.Send('bots',{mode=mode,list=list,count=o.count or 4,gap=o.gap or 60,shape=o.shape or 'circle',
-            models=o.randomModels,mirror=o.mirror,wave=o.wave or 0,id=selected and selected.id,speed=o.speed or 35})
+            selection=ids,copy=o.copyLook,radius=o.radius,models=o.randomModels,mirror=o.mirror,wave=o.wave or 0,id=selected and selected.id,speed=o.speed or 35})
     end
     section(panel,'Dance Partner    /    Расстановка вокруг вас')
     combo(panel,shapes,o.shape or 'circle',function(v) o.shape=v S.Save() end)
     slider(panel,'Число новых партнёров','count',1,32,4)
     slider(panel,'Интервал','gap',32,160,60)
     slider(panel,'Задержка волны в секундах','wave',0,1,0,2)
+    slider(panel,'Радиус вечеринки','radius',64,480,160)
     check(panel,'Зеркальные движения','mirror')
+    check(panel,'Скопировать мою внешность при создании','copyLook')
+    check(panel,'Скрыть чужих партнёров у меня','hideOthers')
+    button(panel,'Показать расстановку на земле на 10 секунд',function()
+        S.layoutUntil=CurTime()+10
+        S.window:Close()
+    end)
     check(panel,'Случайные модели при создании','randomModels')
     button(panel,'Создать партнёров с настройками инструмента',function() send('spawn') end)
-    button(panel,'Перестроить моих партнёров',function() send('layout') end)
+    section(panel,'Выбор партнёров   /   Без выделения меняются все ваши партнёры')
+    local selectedCount=section(panel,'Выбраны все')
+    button(panel,'Отметить партнёров',function()
+        local menu = DermaMenu()
+        local function update()
+            selectedCount:SetText(next(selection) and 'Выбрано  '..table.Count(selection) or 'Выбраны все')
+        end
+        menu:AddOption('Все мои партнёры',function() selection={} update() end)
+        for _,b in ipairs(ents.FindByClass('sent_dance_partner')) do
+            if b:GetNWEntity('AMPOwner')==LocalPlayer() then
+                local option=menu:AddOption('#'..b:EntIndex()..'  '..b:GetModel(),function()
+                    selection[b]=not selection[b] or nil
+                    update()
+                end)
+                option:SetChecked(selection[b] or false)
+            end
+        end
+        menu:Open()
+    end)
+    button(panel,'Плавно перестроить',function() send('layout') end)
+    button(panel,'Скопировать мою модель, скин и одежду',function() send('appearance') end)
+    button(panel,'Заменить модель на выбранную в инструменте',function() send('model') end)
+    button(panel,'Смотреть на точку под прицелом',function() send('look') end)
+    button(panel,'Вернуть обычное направление взгляда',function() send('unlook') end)
+    button(panel,'Разбиться на пары для выбранного танца',function() if pick() then send('pairs') end end)
     button(panel,'Применить интервал, зеркало и волну без перестроения',function() send('style') end)
     section(panel,'Самостоятельный танец из каталога')
     button(panel,'Назначить партнёру под прицелом',function() if pick() then send('solo') end end)
-    button(panel,'Назначить всем моим партнёрам',function() if pick() then send('all') end end)
+    button(panel,'Назначить выбранным партнёрам',function() if pick() then send('all') end end)
     button(panel,'Каждому свой случайный танец',function() send('random') end)
     button(panel,'Снова повторять за мной',function() send('link') end)
     section(panel,'Маршрут по точкам на земле')
@@ -315,7 +436,7 @@ local function partners(panel)
         choose(o.troupes,function(list) send('restore',list) end,true)
     end)
 end
-local modes = {{'normal','Обычная камера ActMod'},{'fixed','Фиксированный ракурс'},{'orbit','Пролёт по кругу'},
+local modes = {{'normal','Обычная камера ActMod'},{'fixed','Относительно игрока'},{'world','Относительно карты'},{'external','Камера другого аддона'},{'orbit','Пролёт по кругу'},
     {'group','Вся группа в кадре'},{'auto','По движению танца'},{'free','Свободная камера (WASD, пробел, Ctrl)'}}
 local timeline = {}
 local function film(panel)
@@ -326,6 +447,17 @@ local function film(panel)
     slider(panel,'Поворот','angle',-180,180,0)
     slider(panel,'Поле зрения','fov',30,110,75)
     check(panel,'Скрывать HUD во время танца','hide')
+    check(panel,'Учитывать рост модели в режимах ActMod+','autoSize')
+    check(panel,'Плавно возвращать камеру','returnCamera')
+    check(panel,'Скрывать игроков, перекрывающих обзор','clearView')
+    button(panel,'Применять этот ракурс к выбранному танцу',function()
+        local id=pick()
+        if id then o.danceViews[id]=S.Camera() S.Save() end
+    end)
+    button(panel,'Вернуть общую камеру для выбранного танца',function()
+        local id=pick()
+        if id then o.danceViews[id]=nil S.Save() end
+    end)
     button(panel,'Сохранить ракурс',function()
         prompt('Название ракурса',function(name) o.cameras[name]=S.Camera() end)
     end)
@@ -378,18 +510,40 @@ end
 local function settings(panel)
     section(panel,'Настройки этого сервера')
     check(panel,'Режим экономии ресурсов для большой толпы','low')
+    check(panel,'Упрощать свет и частицы при снижении FPS','adaptive')
     check(panel,'Показывать FPS, память Lua и сдвиг анимации','monitor')
     section(panel,'Дополнительные настройки моделей')
     check(panel,'Сглаживать переходы между позами','blend')
     check(panel,'Подстраивать стопы под поверхность','feet')
+    check(panel,'Фиксировать опорную стопу и не давать ей уходить под пол (нужна подстройка стоп)','plant')
     check(panel,'Добавить инерцию костям волос и одежды','cloth')
     check(panel,'Повторять мимику, моргать и двигать глазами у партнёров','face')
     check(panel,'Подстраивать положение предметов под длину руки','grip')
+    section(panel,'Настройки и резервная копия')
+    button(panel,'Сбросить отдельный раздел',function()
+        local groups={
+            ['Камера и свет']={'camera','zoom','height','angle','fov','light','spark','floor','hue','autoSize','returnCamera','clearView','hide'},
+            ['Звук']={'musicVolume','effectsVolume','fade','smoothVolume','walls','spatial','native','volume'},
+            ['Партнёры']={'shape','count','gap','wave','radius','copyLook','mirror','randomModels','speed','hideOthers'},
+            ['Модели']={'blend','feet','plant','cloth','face','grip'},
+            ['Производительность']={'low','monitor','adaptive'}
+        }
+        choose(groups,function(keys,name)
+            Derma_Query('Сбросить раздел '..name..'?','ActMod+','Сбросить',function()
+                for _,k in ipairs(keys) do o[k]=k=='volume' and {} or nil end
+                S.Defaults() S.Save() S.Open(5)
+            end,'Отмена')
+        end)
+    end)
+    button(panel,'Восстановить предыдущие настройки',function()
+        Derma_Query('Загрузить резервную копию для этого сервера?','ActMod+','Восстановить',S.Restore,'Отмена')
+    end)
     section(panel,'Диагностика')
     button(panel,'Проверить модель, танцы и значки',function()
         local rows = S.Catalog()
         local bad, missing = 0,0
         for _, row in ipairs(rows) do
+            S.CheckAssets(row.id)
             if not row.ok then bad=bad+1 print('[ActMod+] Нет анимации ' .. row.seq) end
             if not row.icon then missing=missing+1 print('[ActMod+] Нет значка ' .. row.id) end
         end
@@ -419,6 +573,7 @@ local pages = {
 }
 function S.Open(tab)
     if IsValid(S.window) then S.window:Remove() end
+    tab = tab or o.lastTab or 1
     if not IsValid(LocalPlayer()) or not mod.GTabActO then return end
     local f = vgui.Create('DFrame')
     S.window = f
@@ -434,7 +589,20 @@ function S.Open(tab)
         panel.Paint = function(_,w,h) draw.RoundedBox(4,0,0,w,h,Color(40,48,57)) end
         local sheet = tabs:AddSheet(desc[1],panel,desc[3])
         desc[2](panel)
+        sheet.Tab.ampTab = i
+        if i>1 then
+            timer.Simple(0,function() if IsValid(panel) then panel:GetVBar():SetScroll(o.scroll[i] or 0) end end)
+            panel.OnRemove = function(self)
+                local bar=self:GetVBar()
+                if not IsValid(bar) then return end
+                local offset=bar:GetScroll()
+                if (o.scroll[i] or 0)~=offset then o.scroll[i]=offset S.Save() end
+            end
+        end
         if i == tab then tabs:SetActiveTab(sheet.Tab) end
+    end
+    tabs.OnActiveTabChanged = function(_,_,current)
+        if current.ampTab then o.lastTab=current.ampTab S.Save() end
     end
 end
 concommand.Add('actmod_studio',function() S.Open() end)
@@ -452,13 +620,15 @@ local function beginWheel()
     wheel:SetKeyboardInputEnabled(false)
     local cx,cy = ScrW()/2,ScrH()/2
     input.SetCursorPos(cx,cy)
+    wheel.OnMouseWheeled = function(_,delta) S.ChangePage(-delta) return true end
     wheel.Paint = function(self)
+        draw.SimpleText((o.page or 1)..' / 5','DermaDefaultBold',cx,cy,color_white,1,1)
         local x,y = gui.MouseX()-cx,gui.MouseY()-cy
         self.slot = (x*x+y*y > 38^2) and math.floor((math.atan2(y,x)+math.pi/2)*4/math.pi+0.5)%8+1 or nil
         for i=1,8 do
             local a = (i-1)*math.pi/4
             local px,py = cx+math.sin(a)*210,cy-math.cos(a)*150
-            local id = o.wheel[i]
+            local id = S.Wheel()[i]
             draw.RoundedBox(7,px-78,py-19,156,38,self.slot == i and Color(18,138,140) or Color(36,43,51,240))
             draw.SimpleText(id and utf8.sub(S.Name(id),1,22) or tostring(i),'DermaDefaultBold',px,py,color_white,TEXT_ALIGN_CENTER,TEXT_ALIGN_CENTER)
         end
@@ -466,7 +636,7 @@ local function beginWheel()
 end
 local function releaseWheel(cancel)
     if not IsValid(wheel) then wheel=nil return end
-    local id = o.wheel[wheel.slot]
+    local id = S.Wheel()[wheel.slot]
     wheel:Remove()
     wheel = nil
     if not cancel and id then S.Play(id) end

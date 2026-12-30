@@ -740,6 +740,16 @@ function A_AM.ActMod:AAStart(ply,GetStrg,tAb,Oall,GHold,isRunSu)
 end
 
 
+-- Limit only user commands. Internal loops, gestures and emergency stops
+-- must remain independent of bursts of key binds.
+local function allowStart(ply)
+    local now = CurTime()
+    local tokens = math.min(5,(ply.AMPBurst or 5)+(now-(ply.AMPBurstAt or now))*2.5)
+    ply.AMPBurstAt=now
+    if tokens<1 then ply.AMPBurst=tokens return false end
+    ply.AMPBurst=tokens-1
+    return true
+end
 local function Commt_Sv(ply,args)
 	if A_AM.ActMod.Develop then print("[["..ply:Nick().."]]Commt_Sv  ",args[1],args[2],args[3],args[4]) end
 	if args[1] == "wts" then
@@ -760,7 +770,7 @@ local function Commt_Sv(ply,args)
 			end
 			ply:SetNWBool("A_ActMod_cl_ASync", args[6] and args[6] == "1" or false)
 			local TmpNwLt = string.format("<%s|%s|%s|%s|%s>",tostring(args[2]),tostring(args[3]),tostring(args[4]),tostring(args[5]),tostring(args[7]))
-			if not ply.ActMod_TmpSStrLst or ply.ActMod_TmpSStrLst ~= TmpNwLt then
+			if ply.ActMod_TmpSStrLst ~= TmpNwLt and allowStart(ply) then
 				ply.ActMod_TmpSStrLst = TmpNwLt
 				A_AM.ActMod:AAStart(ply,args[2])
 			end
