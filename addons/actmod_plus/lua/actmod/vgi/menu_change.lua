@@ -294,8 +294,6 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 		ScrTIx(List, 2, self.ScaleIconsDEG / 4, List:GetBorder())
         for _, v in pairs(Buttons or {}) do
             v:SetSize(self.ScaleIconsDEG, self.ScaleIconsDEG)
-            local view = self.Underlay.modelmenu
-            if IsValid(view) and view:GetParent() == v then view:SetSize(self.ScaleIconsDEG - 10, self.ScaleIconsDEG - 10) end
         end
     end
 
@@ -764,14 +762,73 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
         s.tt = now + 0.8
     end
 
+    -- One overlay for the scroll canvas. Each frame uses the actual hovered
+    -- button, even if a cursor exit event was skipped during a fast sweep.
+    local browser = self.Underlay
+    local function createPreview()
+        local view = vgui.Create('DModelPanel', Scroll:GetCanvas())
+        view:SetMouseInputEnabled(false)
+        view:SetKeyboardInputEnabled(false)
+        view:SetZPos(1)
+        view:SetVisible(false)
+        local paintModel = view.Paint
+        view.Paint = function(panel, w, h)
+            if not IsValid(panel.tile) or not panel.tile:IsHovered() or not panel.AMPClip
+                or not IsValid(panel:GetEntity()) then return end
+            surface.SetDrawColor(60,70,80,255)
+            surface.DrawRect(0,0,w,h)
+            surface.SetDrawColor(140,200,255,255)
+            surface.SetMaterial(gradient)
+            surface.DrawTexturedRect(0,0,w,h)
+            paintModel(panel,w,h)
+        end
+        browser.modelmenu = view
+        return view
+    end
+
+    Scroll.Think = function()
+        local tile = vgui.GetHoveredPanel()
+        local view = browser.modelmenu
+        local mod = A_AM.ActMod
+        local studio = mod.Studio
+        if not IsValid(tile) or not tile.previewID or tile:GetParent() ~= List
+            or not studio or not studio.Preview then
+            if IsValid(view) and view.tile then
+                view.tile = nil
+                view:SetVisible(false)
+                view:SetPos(0,0)
+            end
+            return
+        end
+
+        if not IsValid(view) then view = createPreview() end
+        if view.tile ~= tile or (view:IsVisible() and not IsValid(view:GetEntity())) then
+            view:SetVisible(false)
+            view.tile = tile
+            local id = tile.previewID
+            if not mod.GTabActO[id] then
+                local data = mod:A_ActMod_GetActString(tile.file)
+                id = data and data.txt or id
+            end
+            if not studio.Preview(view,id) then return end
+            view:SetVisible(true)
+        end
+        if not view:IsVisible() then return end
+        local x,y = tile:GetPos()
+        local w,h = tile:GetSize()
+        -- The list starts at the canvas origin. Leave the title visible.
+        local vx,vy = view:GetPos()
+        if vx ~= x+3 or vy ~= y+3 then view:SetPos(x+3,y+3) end
+        local vw,vh = view:GetSize()
+        if vw ~= w-6 or vh ~= h-16 then view:SetSize(w-6,h-16) end
+    end
+
     local function MakeButton(Name)
         local ListItem = List:Add("DButton")
         table.insert(Buttons, ListItem)
         ListItem:SetSize(self.ScaleIconsDEG, self.ScaleIconsDEG)
         ListItem:SetText("")
         ListItem.file = Name
-		ListItem.tkkl = 0
-		ListItem.tkklMax = 600
 		ListItem.Material = Material(A_AM.ActMod:RIPng(Name), "noclamp smooth")
 		local shv = ReString(Name)
 		ListItem.actID = shv
@@ -781,6 +838,7 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
 		local vt = "amod_cumact_".. shv
         local GTabActO = A_AM.ActMod.GTabActO[shv]
         local GTabActO_CTA = A_AM.ActMod.GTabActO[vt]
+        ListItem.previewID = GTabActO_CTA and GTabActO_CTA.ID_ACT == shv and vt or shv
 		ListItem.isG = (GTabActO_CTA and isnumber(GTabActO_CTA["NoStop"]) and GTabActO_CTA["NoStop"] == 63) or (GTabActO and isnumber(GTabActO["NoStop"]) and GTabActO["NoStop"] == 63)
 
         ListItem.DoRightClick = function(s)
@@ -922,48 +980,34 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
                 if s.amov1 <= 0 and s.amov2 <= 0 then s.amov1, s.amov2 = 0, 0 end
             end
             if s.amov1 > 0 then
-				local aa = math.Clamp((s.tkkl*1.5-s.tkklMax*0.8)/255,0,1)
 				local atat = math.Clamp((-50+(s.amov1*3.2))/255,0,1)
 				draw.RoundedBox(6, 0, 0, w, h, Color(s.GLokC * 2, 250 - s.GLokC, 120 - s.GLokC + 100 * s.amov2 / 50, 100*atat))
 				draw.RoundedBox(6, 0, h - (8+s.amov2) - (h*0.1)*atat, w, (8+s.amov2)+(h*0.1)*atat, Color(150 + s.GLokC, 215 - s.GLokC, 255 - s.GLokC * 2, 200*atat))
-				if aa == 1 then
-					draw.RoundedBox(w / 16, 5, 5, w-10, h-10, Color(60,70,80,255))
-					surface.SetDrawColor(Color(140,200,255,255))
-					surface.SetMaterial(gradient)
-					surface.DrawTexturedRect(5, 5, w - 10, h - 10)
-				else
-					draw.RoundedBox(w / 16, 5, 5, w-10, h-10, Color(60,70,80,255*aa))
-					surface.SetDrawColor(Color(140,200,220,math.Clamp(s.tkkl*2-s.tkklMax*0.9,0,255)))
-					surface.SetMaterial(gradient)
-					surface.DrawTexturedRect(5, 6+(h-10)*(1-aa), w - 10, (h - 10)*aa)
-				end
-			end
+            end
             if s.isNeew and not hovered then
 				draw.RoundedBox(w / 2, 0, 0, w, h, Color(255, 255, 0, math.max(15 + (25 * math.sin(CTe * 8)), 0)))
             end
-			local aalp = math.Clamp(s.tkklMax-s.tkkl,0,255)
-            surface.SetDrawColor(255,255,255,aalp)
-			if not s.t22 or s.noR then
-				if s.isG then
-					local hw,AlpBse = self.ScaleIconsDEG*0.6,170
-					local lw,lh,ca = math.min(hw+AlpBse*0.3,w),math.min(hw+AlpBse*0.3,h-10),math.max(math.min((AlpBse*2-300)*1.25,255),0)
-					local cw,ch,zw,zh = w/2-lw/2,h/2-5-lw/2, lw,lh
-					local Aclor = math.Clamp( 1+1.2*math.sin(CTe*4) ,0.4,1 )
-					surface.SetDrawColor(255, 255, 255, aalp)
-					surface.SetMaterial(s.Material)
-					surface.DrawTexturedRect(cw+3,ch+3,zw-6,zh-6)
-					surface.SetDrawColor(255, 255, 255, aalp*Aclor)
-					surface.SetMaterial(walkIcon)
-					surface.DrawTexturedRect(cw+3,zh/2,zw-6,zh/2-2)
-				else
-					surface.SetMaterial(s.Material)
-					if hovered then surface.DrawTexturedRect(2, 2, w-4, h-4) else surface.DrawTexturedRect(5, 5, w - 10, h - 10) end
-				end
-			end
+            surface.SetDrawColor(255,255,255,255)
+            surface.SetMaterial(s.Material)
+            if hovered then
+                -- Keep the fallback icon inside the overlay, above the title.
+                local side = math.min(w-6,h-16)
+                surface.DrawTexturedRect((w-side)/2,3,side,side)
+            elseif s.isG then
+                local side = self.ScaleIconsDEG*0.6+51
+                local iw,ih = math.min(side,w),math.min(side,h-10)
+                local left = (w-iw)/2+3
+                surface.DrawTexturedRect(left,(h-iw)/2-2,iw-6,ih-6)
+                surface.SetDrawColor(255,255,255,255*math.Clamp(1+1.2*math.sin(CTe*4),0.4,1))
+                surface.SetMaterial(walkIcon)
+                surface.DrawTexturedRect(left,ih/2,iw-6,ih/2-2)
+            else
+                surface.DrawTexturedRect(5,5,w-10,h-10)
+            end
 			if s.blocked then
 				local aw = h*0.6
 				local Aclor = math.Clamp( 1+1.2*math.sin(CTe*4) ,0.2,0.7 )
-				surface.SetDrawColor(255, 255, 255, aalp*Aclor)
+				surface.SetDrawColor(255, 255, 255, 255*Aclor)
 				surface.SetMaterial(matbckd)
 				surface.DrawTexturedRect(w/2-aw/2,h/2-aw/2,aw,aw)
 			end
@@ -980,52 +1024,19 @@ Actoji.Replace = function(self, Slot, isS ,callback ,ava)
                 surface.SetMaterial(a_m_nw)
                 surface.DrawTexturedRect(0, -3 + (3 * math.sin(CTe * 3)), 20, 20)
             end
-            surface.SetDrawColor(255,255,255,aalp)
+            surface.SetDrawColor(255,255,255,255)
             if s.aFrvl then
                 surface.SetMaterial(a_m_ftd)
 				surface.DrawTexturedRect(w-20, 0, 20, 20)
             end
 			
-			local aa = math.Clamp( (aalp*3) ,0,255)
 			local wa = math.min( s.txtwa + 14 ,w)
-			draw.RoundedBox(0, w/2-wa/2, h-12,wa,12, hovered and Color(0,0,50,aa) or Color(0,0,0,100))
+			draw.RoundedBox(0, w/2-wa/2, h-12,wa,12, hovered and Color(0,0,50,255) or Color(0,0,0,100))
 			if s.txtwa > w then
-				draw.ScrollingText(s.ReName, "CreditsOutroText", 0, h-7, Color(255,255,255,aa), 0,1 ,w,s,2,Name)
+				draw.ScrollingText(s.ReName, "CreditsOutroText", 0, h-7, color_white, 0,1 ,w,s,2,Name)
 			else
-				draw.SimpleText(s.ReName, "CreditsOutroText", w/2, h-7, Color(255,255,255,aa),1,1)
+				draw.SimpleText(s.ReName, "CreditsOutroText", w/2, h-7, color_white,1,1)
 			end
-        end
-
-        -- Keep a single silent model across hover changes. No delay or
-        -- shared timer, and hovering a tile never captures its mouse clicks.
-        local function enter(s)
-            local mod = A_AM.ActMod
-            local studio = mod.Studio
-            if not studio or not studio.Preview then return end
-            local view = self.Underlay.modelmenu
-            if not IsValid(view) then
-                view = vgui.Create('DModelPanel',s)
-                view:SetMouseInputEnabled(false)
-                view:SetKeyboardInputEnabled(false)
-                self.Underlay.modelmenu = view
-            end
-            if view:GetParent() ~= s then view:SetParent(s) end
-            local id = GTabActO_CTA and GTabActO_CTA.ID_ACT == shv and vt or shv
-            if not mod.GTabActO[id] then
-                local data = mod:A_ActMod_GetActString(Name)
-                id = data and data.txt or id
-            end
-            s.t22 = studio.Preview(view,id)
-            s.tkkl = s.t22 and s.tkklMax or 0
-            view:SetPos(5,5)
-            view:SetSize(s:GetWide()-10,s:GetTall()-10)
-            view:SetVisible(s.t22 == true)
-        end
-        ListItem.OnCursorEntered = enter
-        ListItem.OnCursorExited = function(s)
-            local view = self.Underlay.modelmenu
-            if IsValid(view) and view:GetParent() == s then view:SetVisible(false) end
-            s.t22, s.tkkl = false, 0
         end
     end
 
